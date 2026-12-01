@@ -1,11 +1,15 @@
 # EIA 930 Load Growth Tracker
 
-A Streamlit app that tracks electricity demand growth across U.S. balancing authorities (BAs), BA subregions and EIA regions, using hourly EIA Form 930 data as cleaned by [PUDL](https://catalyst.coop/pudl/) (Catalyst Cooperative).
+A static dashboard that tracks electricity demand growth across U.S. balancing authorities (BAs), BA subregions and EIA regions, using hourly EIA Form 930 data as cleaned by [PUDL](https://catalyst.coop/pudl/) (Catalyst Cooperative).
+
+**Live dashboard:** https://ty-fi.github.io/eia-930-load-growth-tracker/
 
 It shows two kinds of growth:
 
-- **Map view:** rolling 12‑month **peak demand** (GW) and **total load** (TWh), comparing the most recent 12 months with the 12 months before. Bubble size is the current value; color is % change (green = growth, red = decline).
-- **Growth chart and table view:** **average hourly demand** (GW) by quarter or by year, and growth against a fixed baseline year (April 2022 to March 2023), as a line chart for selected geographies plus a sortable table of every geography.
+- **Growth over time:** **average hourly demand** (GW) by quarter or by year, and growth against a fixed baseline year (April 2022 to March 2023). It has a line chart for up to 8 chosen areas, plus a sortable table of every area.
+- **Map:** rolling 12‑month **peak demand** (GW) and **total load** (TWh), comparing the most recent 12 months with the 12 months before. Bubble size is the current value; color is % change (blue = growth, red = decline).
+
+The dashboard is a single HTML file with the data embedded. It needs no server, follows the viewer's light or dark setting, and keeps the current view in the URL, so a link opens the same view.
 
 Each view can be shown at three aggregation levels:
 
@@ -22,21 +26,23 @@ python -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 
-python process_data.py             # downloads PUDL data if newer, rebuilds inputs/growth_metrics.csv
-streamlit run app.py
+python process_data.py   # download PUDL data if newer, recompute metrics, rebuild docs/index.html
 ```
 
-Run both commands from the repository root, because file paths are relative.
+Then open `docs/index.html` in a browser. Run commands from the repository root, because file paths are relative.
 
 ## Repository layout
 
 ```
-app.py                 Streamlit app (reads inputs/growth_metrics.csv only)
-process_data.py        Pipeline: PUDL parquet files -> inputs/growth_metrics.csv
+process_data.py        Pipeline: PUDL parquet files -> inputs/growth_metrics.csv, then builds the site
 fetch_data.py          Downloads the PUDL parquet files into inputs/ (called by process_data.py)
-requirements.txt       Python dependencies
+build_site.py          Embeds the metrics into site/template.html -> docs/index.html
+site/template.html     Dashboard page: layout, styles and JavaScript (edit this, not docs/)
+docs/index.html        Built dashboard, served by GitHub Pages (generated; commit it)
+requirements.txt       Python dependencies (pandas, pyarrow)
 inputs/
-  growth_metrics.csv           Pipeline output, committed so Streamlit Cloud can run without the raw data
+  growth_metrics.csv           Pipeline output (committed)
+  metadata.json                Run metadata shown on the dashboard: data window, PUDL release, dates
   ba_centroids.csv             BA code, name, lat/lon (hand-curated)
   ba_subregion_centroids.csv   Subregion code, name, parent BA, lat/lon (hand-curated)
   region_centroids.csv         EIA region code, name, lat/lon (hand-curated)
@@ -62,10 +68,11 @@ process_data.py                                        │
   5. Build three aggregation levels  ◄─────────────────┘
         │
         ▼
-inputs/growth_metrics.csv  (committed; one row per geography per level, wide format)
+inputs/growth_metrics.csv + metadata.json  (committed; one row per geography per level)
         │
         ▼
-app.py (Streamlit): reads the quarters from the CSV's columns, computes yearly averages
+build_site.py: embed into site/template.html -> docs/index.html (GitHub Pages)
+               the page reads the quarters from the column names and computes yearly averages
 ```
 
 ### 1. Inputs
@@ -128,16 +135,18 @@ Key output columns:
 
 ## Refreshing the data and deploying
 
-The app is set up for Streamlit Community Cloud. It reads only `inputs/growth_metrics.csv` and the reference CSVs, which are committed. The raw parquet files stay local and gitignored. To refresh:
+GitHub Pages serves `docs/` from the `main` branch. The raw parquet files stay local and gitignored. To refresh:
 
 1. `python process_data.py`
-2. Commit the updated `inputs/growth_metrics.csv` and push.
+2. Commit `inputs/growth_metrics.csv`, `inputs/metadata.json` and `docs/index.html`, and push. Pages republishes within a minute or two.
 
-There are no hardcoded dates to edit. The rolling window and the list of quarters both follow the data.
+There are no hardcoded dates to edit. The rolling window and the list of quarters both follow the data. To change only the page's look or behavior, edit `site/template.html` and run `python build_site.py`; no data download is needed.
+
+The page loads Plotly (jsDelivr), Leaflet (cdnjs) and Esri gray base-map tiles from the web, so viewers need an internet connection.
 
 ## Known limitations
 
 - Total load is a `sum`. If the completeness filter drops a month for an entity in one window but not the other, that entity's load growth is biased.
 - All three geography levels use the BA data's latest hour to set the rolling windows.
-- Geography selections in the chart view are kept when you switch aggregation level only if they exist at the new level. Otherwise the chart asks you to pick geographies.
+- Each geography level keeps its own chart selection. If you open a level without one, the chart starts with its three largest movers.
 - `ba_centroids.csv`, `ba_subregion_centroids.csv` and `ba_region_mapping.csv` are maintained by hand. A new BA or subregion in EIA 930 appears without a name or map location until it is added there.

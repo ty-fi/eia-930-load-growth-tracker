@@ -1,0 +1,14 @@
+{
+  "pudl_release": "stable",
+  "pudl_updated": "2026-11-10",
+  "latest_observation_utc": "2026-10-31 23:00:00",
+  "recent_window": [
+    "2025-11-01",
+    "2026-10-31"
+  ],
+  "prior_window": [
+    "2024-11-01",
+    "2025-10-31"
+  ],
+  "processed": "2026-12-01"
+}

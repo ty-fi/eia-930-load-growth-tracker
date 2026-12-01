@@ -1,0 +1,738 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EIA 930 Load Growth Tracker</title>
+<meta name="description" content="Electricity demand growth across U.S. regions, balancing authorities and subregions, from hourly EIA Form 930 data via PUDL.">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/plotly.js-basic-dist-min@2.35.2/plotly-basic.min.js"></script>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f9;
+  --surface: #ffffff;
+  --text-primary: #191919;
+  --text-secondary: #666666;
+  --grid: #e7e7e7;
+  --axis: #c2c2c2;
+  --border: rgba(11,11,11,0.10);
+  --accent: #257de0;
+  --accent-wash: rgba(37,125,224,0.10);
+  --hover-wash: rgba(11,11,11,0.04);
+  --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600;
+  --series-5: #ee7fac; --series-6: #008a17; --series-7: #6a4ce2; --series-8: #ec4647;
+  --div-neg-3: #b42d2e; --div-neg-2: #ec4647; --div-neg-1: #f29393;
+  --div-mid: #d9d9d9;
+  --div-pos-1: #84b9f3; --div-pos-2: #338ced; --div-pos-3: #1757ac;
+  --tiles: World_Light_Gray_Base;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) {
+    color-scheme: dark;
+    --page: #0b0b0b;
+    --surface: #191919;
+    --text-primary: #efefef;
+    --text-secondary: #9c9c9c;
+    --grid: #303030;
+    --axis: #474747;
+    --border: rgba(255,255,255,0.10);
+    --accent: #338ced;
+    --accent-wash: rgba(51,140,237,0.16);
+    --hover-wash: rgba(255,255,255,0.05);
+    --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
+    --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef; --series-8: #eb6263;
+    --div-neg-3: #f08a8a; --div-neg-2: #dc3c3d; --div-neg-1: #8a2e2f;
+    --div-mid: #555555;
+    --div-pos-1: #1b4f8f; --div-pos-2: #338ced; --div-pos-3: #9dc8f7;
+    --tiles: World_Dark_Gray_Base;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0b0b0b;
+  --surface: #191919;
+  --text-primary: #efefef;
+  --text-secondary: #9c9c9c;
+  --grid: #303030;
+  --axis: #474747;
+  --border: rgba(255,255,255,0.10);
+  --accent: #338ced;
+  --accent-wash: rgba(51,140,237,0.16);
+  --hover-wash: rgba(255,255,255,0.05);
+  --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
+  --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef; --series-8: #eb6263;
+  --div-neg-3: #f08a8a; --div-neg-2: #dc3c3d; --div-neg-1: #8a2e2f;
+  --div-mid: #555555;
+  --div-pos-1: #1b4f8f; --div-pos-2: #338ced; --div-pos-3: #9dc8f7;
+  --tiles: World_Dark_Gray_Base;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--page);
+  color: var(--text-primary);
+  font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+.wrap { max-width: 1200px; margin: 0 auto; padding: 24px 16px 48px; }
+header h1 { font-size: 24px; font-weight: 600; margin: 0 0 4px; letter-spacing: -0.01em; }
+header p { margin: 0; color: var(--text-secondary); max-width: 80ch; }
+.meta { font-size: 13px; margin-top: 8px !important; }
+a { color: var(--accent); }
+
+/* Controls: one row above the content they scope */
+.controls {
+  display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: flex-end;
+  margin: 24px 0 16px;
+}
+.control { display: flex; flex-direction: column; gap: 4px; }
+.control > span { font-size: 12px; color: var(--text-secondary); }
+.control { min-width: 0; max-width: 100%; }
+.seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); padding: 2px; }
+.seg button {
+  font: inherit; border: 0; background: transparent; color: var(--text-secondary);
+  padding: 6px 12px; border-radius: 6px; cursor: pointer; white-space: nowrap;
+}
+.seg button:hover { background: var(--hover-wash); }
+.seg button[aria-pressed="true"] { background: var(--accent-wash); color: var(--text-primary); font-weight: 600; }
+select, input[type="search"] {
+  font: inherit; color: var(--text-primary); background: var(--surface);
+  border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; min-height: 34px;
+}
+button:focus-visible, select:focus-visible, input:focus-visible, th:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Stat tiles */
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.tile { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px; }
+.tile .label { font-size: 12px; color: var(--text-secondary); }
+.tile .value { font-size: 24px; font-weight: 600; margin-top: 2px; }
+.tile .sub { font-size: 12px; color: var(--text-secondary); }
+
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+.card h2 { font-size: 16px; font-weight: 600; margin: 0 0 4px; }
+.card .note { color: var(--text-secondary); font-size: 13px; margin: 0 0 12px; }
+
+#map { height: 560px; border-radius: 8px; background: var(--page); }
+.leaflet-container { font: inherit; }
+.leaflet-tooltip.tt {
+  background: var(--surface); color: var(--text-primary); border: 1px solid var(--border);
+  border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,0.15); padding: 8px 10px;
+}
+.leaflet-tooltip.tt::before { display: none; }
+.tt .name { font-weight: 600; }
+.tt .kind { color: var(--text-secondary); font-size: 12px; }
+.tt table { border-collapse: collapse; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.tt td { padding: 1px 0; }
+.tt td.v { text-align: right; font-weight: 600; padding-left: 12px; }
+
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; margin-top: 12px; font-size: 12px; color: var(--text-secondary); }
+.legend .bins { display: inline-flex; gap: 2px; align-items: center; }
+.legend .bin { display: inline-flex; flex-direction: column; align-items: center; gap: 2px; }
+.legend .sw { width: 64px; height: 10px; border-radius: 2px; }
+
+.two-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+
+/* Geography picker */
+.picker { position: relative; margin-bottom: 12px; }
+.picker input { width: min(100%, 360px); }
+.picker .results {
+  position: absolute; z-index: 1000; top: 100%; left: 0; margin-top: 4px; width: min(100%, 420px);
+  max-height: 320px; overflow: auto; background: var(--surface); border: 1px solid var(--border);
+  border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,0.15); padding: 4px;
+}
+.picker .results button {
+  display: block; width: 100%; text-align: left; font: inherit; color: var(--text-primary);
+  background: transparent; border: 0; border-radius: 6px; padding: 6px 8px; cursor: pointer;
+}
+.picker .results button:hover, .picker .results button:focus { background: var(--hover-wash); }
+.picker .results .id { color: var(--text-secondary); font-size: 12px; margin-left: 6px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.chip {
+  display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border); border-radius: 999px;
+  padding: 2px 4px 2px 10px; font-size: 13px; background: var(--surface);
+}
+.chip .key { width: 14px; height: 2px; border-radius: 1px; }
+.chip button { border: 0; background: transparent; color: var(--text-secondary); cursor: pointer; font-size: 16px; line-height: 1; padding: 2px 6px; border-radius: 999px; }
+.chip button:hover { background: var(--hover-wash); color: var(--text-primary); }
+.hint { font-size: 12px; color: var(--text-secondary); margin-top: 6px; }
+#chart { width: 100%; height: 460px; }
+.empty { display: grid; place-items: center; height: 200px; color: var(--text-secondary); }
+
+/* Tables */
+.table-wrap { overflow: auto; max-height: 560px; border: 1px solid var(--border); border-radius: 8px; }
+table.data { border-collapse: collapse; width: 100%; font-size: 13px; }
+table.data th, table.data td { padding: 6px 10px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+table.data th {
+  position: sticky; top: 0; background: var(--surface); text-align: left; font-weight: 600;
+  color: var(--text-secondary); cursor: pointer; user-select: none; z-index: 1;
+  box-shadow: inset 0 -1px 0 var(--axis);
+}
+table.data th.num, table.data td.num { text-align: right; font-variant-numeric: tabular-nums; }
+table.data th[aria-sort="ascending"]::after { content: " ▲"; font-size: 10px; }
+table.data th[aria-sort="descending"]::after { content: " ▼"; font-size: 10px; }
+table.data tbody tr:hover { background: var(--hover-wash); }
+table.data td.name { white-space: normal; min-width: 180px; }
+table.data td.muted { color: var(--text-secondary); }
+table.data input[type="checkbox"] { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; vertical-align: middle; }
+.swatch { display: inline-block; width: 14px; height: 2px; border-radius: 1px; vertical-align: middle; margin-left: 6px; }
+
+details summary { cursor: pointer; font-weight: 600; }
+details[open] summary { margin-bottom: 12px; }
+footer { color: var(--text-secondary); font-size: 13px; margin-top: 32px; }
+footer h2 { font-size: 14px; color: var(--text-primary); margin: 0 0 4px; }
+footer ul { padding-left: 18px; margin: 4px 0 12px; }
+[hidden] { display: none !important; }
+@media (max-width: 600px) { #map { height: 420px; } #chart { height: 380px; } .tile .value { font-size: 20px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>EIA 930 Load Growth Tracker</h1>
+    <p>Electricity demand growth across U.S. EIA regions, balancing authorities and subregions, from hourly EIA Form 930 data cleaned by <a href="https://catalyst.coop/pudl/">PUDL</a>.</p>
+    <p class="meta" id="meta"></p>
+  </header>
+
+  <div class="controls" role="group" aria-label="Dashboard controls">
+    <div class="control"><span>View</span>
+      <div class="seg" data-key="view">
+        <button type="button" data-value="trends">Growth over time</button>
+        <button type="button" data-value="map">Map</button>
+      </div>
+    </div>
+    <div class="control"><span>Geography</span>
+      <select id="level" aria-label="Geography level"></select>
+    </div>
+    <div class="control" data-view="map"><span>Metric</span>
+      <div class="seg" data-key="mapMetric">
+        <button type="button" data-value="peak">Peak demand</button>
+        <button type="button" data-value="load">Total load</button>
+      </div>
+    </div>
+    <div class="control" data-view="trends"><span>Period</span>
+      <div class="seg" data-key="gran">
+        <button type="button" data-value="quarterly">Quarterly</button>
+        <button type="button" data-value="yearly">Yearly</button>
+      </div>
+    </div>
+    <div class="control" data-view="trends"><span>Metric</span>
+      <div class="seg" data-key="chartMetric">
+        <button type="button" data-value="growth_pct">Growth vs baseline (%)</button>
+        <button type="button" data-value="growth_gw">Growth vs baseline (GW)</button>
+        <button type="button" data-value="avg">Average demand (GW)</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="tiles" id="tiles"></div>
+
+  <section data-view="map">
+    <div class="card">
+      <h2 id="map-title"></h2>
+      <p class="note" id="map-note"></p>
+      <div id="map" role="img" aria-label="Map of demand growth by area"></div>
+      <div class="legend" id="map-legend"></div>
+    </div>
+    <div class="two-col">
+      <div class="card"><h2>Fastest growing <span class="note">(top 10)</span></h2><div class="table-wrap" id="top-table"></div></div>
+      <div class="card"><h2>Fastest declining <span class="note">(top 10)</span></h2><div class="table-wrap" id="bottom-table"></div></div>
+    </div>
+    <div class="card"><details><summary>All areas</summary><div class="table-wrap" id="map-table"></div></details></div>
+  </section>
+
+  <section data-view="trends">
+    <div class="card">
+      <h2 id="chart-title"></h2>
+      <p class="note" id="chart-note"></p>
+      <div class="picker">
+        <input type="search" id="geo-search" placeholder="Add an area to the chart…" autocomplete="off" aria-label="Search areas to add to the chart" aria-controls="geo-results">
+        <div class="results" id="geo-results" hidden role="listbox"></div>
+        <div class="chips" id="chips"></div>
+        <div class="hint" id="pick-hint"></div>
+      </div>
+      <div id="chart"></div>
+    </div>
+    <div class="card">
+      <h2>All areas</h2>
+      <p class="note">Newest period first. Tick a row to add it to the chart. Click a column header to sort.</p>
+      <div class="table-wrap" id="trend-table"></div>
+    </div>
+  </section>
+
+  <footer>
+    <h2>Method</h2>
+    <ul>
+      <li><b>Map:</b> peak hourly demand and total load over the most recent 12 complete months, compared with the 12 months before.</li>
+      <li><b>Growth over time:</b> average hourly demand per calendar quarter, compared with the same quarter of the baseline year, April 2022 – March 2023. Years run April – March, and only complete years are shown.</li>
+      <li>Months with fewer than 28 days of hourly data are excluded. Demand uses PUDL's imputed values, falling back to EIA-reported values.</li>
+    </ul>
+    <p>Source code and data: <a href="https://github.com/ty-fi/eia-930-load-growth-tracker">github.com/ty-fi/eia-930-load-growth-tracker</a> (<a href="https://github.com/ty-fi/eia-930-load-growth-tracker/blob/main/inputs/growth_metrics.csv">download CSV</a>).</p>
+  </footer>
+</div>
+
+<script>
+const DATA = /*__DASHBOARD_DATA__*/null;
+
+const LEVELS = [
+  { key: "most_aggregated", label: "EIA regions" },
+  { key: "middle_aggregated", label: "Balancing authorities" },
+  { key: "least_aggregated", label: "Subregions (where reported) + BAs" },
+];
+const TYPE_LABEL = { region: "Region", ba: "Balancing authority", subregion: "Subregion" };
+const MAX_SERIES = 8;
+const BREAKS = [-10, -5, -2, 2, 5, 10];   // % change bins for the map
+const BIN_VARS = ["--div-neg-3", "--div-neg-2", "--div-neg-1", "--div-mid", "--div-pos-1", "--div-pos-2", "--div-pos-3"];
+const RADIUS = { most_aggregated: [10, 40], middle_aggregated: [6, 30], least_aggregated: [4, 22] };
+
+// ---------- Data prep ----------
+const keys = new Set(DATA.rows.flatMap(r => Object.keys(r)));
+const QUARTERS = [...keys].map(k => k.match(/^avg_demand_(\d{4}Q\d)_gw$/)).filter(Boolean).map(m => m[1]).sort();
+const PAIRS = [...keys].map(k => k.match(/^load_growth_(\d{4}Q\d)_vs_(\d{4}Q\d)_gw$/)).filter(Boolean)
+  .map(m => [m[1], m[2]]).sort((a, b) => a[0].localeCompare(b[0]));
+const YEARS = QUARTERS.filter(q => q.endsWith("Q2")).map(q => {
+  const y = +q.slice(0, 4);
+  return { label: `${y}–${String(y + 1).slice(2)}`, quarters: [`${y}Q2`, `${y}Q3`, `${y}Q4`, `${y + 1}Q1`] };
+}).filter(y => y.quarters.every(q => QUARTERS.includes(q)));
+const BASE_YEAR = YEARS[0];
+const LATEST_PAIR = PAIRS[PAIRS.length - 1];
+
+for (const r of DATA.rows) {
+  r.name = r.entity_type === "subregion" && r.ba_code ? `${r.ba_code} – ${r.display_name}` : r.display_name;
+  r.parent = r.entity_type === "subregion" ? (r.ba_code || "") : "";
+  r.yearly = {};
+  for (const y of YEARS) {
+    const vals = y.quarters.map(q => r[`avg_demand_${q}_gw`]);
+    r.yearly[y.label] = vals.every(v => v != null) ? vals.reduce((a, b) => a + b, 0) / 4 : null;
+  }
+}
+const rowsFor = level => DATA.rows.filter(r => r.agg_level === level);
+
+// Periods and values for the trends view
+function periods(gran, metric) {
+  if (gran === "quarterly") {
+    if (metric === "avg") return QUARTERS.map(q => ({ label: q, get: r => r[`avg_demand_${q}_gw`] }));
+    const suf = metric === "growth_pct" ? "pct" : "gw";
+    return PAIRS.map(([q, b]) => ({ label: q, title: `${q} vs ${b}`, get: r => r[`load_growth_${q}_vs_${b}_${suf}`] }));
+  }
+  if (metric === "avg") return YEARS.map(y => ({ label: y.label, get: r => r.yearly[y.label] }));
+  return YEARS.slice(1).map(y => ({
+    label: y.label, title: `${y.label} vs ${BASE_YEAR.label}`,
+    get: r => {
+      const v = r.yearly[y.label], b = r.yearly[BASE_YEAR.label];
+      if (v == null || b == null) return null;
+      return metric === "growth_pct" ? (v - b) / b * 100 : v - b;
+    },
+  }));
+}
+const hasBaseline = r => BASE_YEAR.quarters.every(q => r[`avg_demand_${q}_gw`] != null);
+
+// ---------- Formatting ----------
+const nf = (d) => new Intl.NumberFormat("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
+const fmt = {
+  gw: v => v == null ? "—" : nf(v >= 100 ? 0 : 1).format(v),
+  dgw: v => v == null ? "—" : (v > 0 ? "+" : v < 0 ? "−" : "") + nf(2).format(Math.abs(v)),
+  twh: v => v == null ? "—" : nf(v >= 100 ? 0 : 1).format(v),
+  dtwh: v => v == null ? "—" : (v > 0 ? "+" : v < 0 ? "−" : "") + nf(2).format(Math.abs(v)),
+  pct: v => v == null ? "—" : (v > 0 ? "+" : v < 0 ? "−" : "") + nf(1).format(Math.abs(v)) + "%",
+};
+const metricFmt = m => m === "growth_pct" ? fmt.pct : m === "growth_gw" ? fmt.dgw : fmt.gw;
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const el = (tag, attrs = {}, text) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (text != null) e.textContent = text;
+  return e;
+};
+const median = arr => {
+  const s = [...arr].sort((a, b) => a - b), n = s.length;
+  return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : null;
+};
+const fmtDate = iso => iso ? new Date(iso + "T00:00:00Z").toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" }) : "";
+
+// ---------- State (mirrored in the URL hash so views can be shared) ----------
+const state = { view: "trends", level: "most_aggregated", mapMetric: "load", gran: "quarterly", chartMetric: "growth_pct", selected: {} };
+const colorSlots = {};  // level -> {entity_id: slot index}; color follows the entity
+
+function readHash() {
+  const p = new URLSearchParams(location.hash.slice(1));
+  for (const k of ["view", "level", "mapMetric", "gran", "chartMetric"]) if (p.get(k)) state[k] = p.get(k);
+  if (!LEVELS.some(l => l.key === state.level)) state.level = "most_aggregated";
+  if (p.get("sel") != null) state.selected[state.level] = p.get("sel").split(",").filter(Boolean);
+}
+function writeHash() {
+  const p = new URLSearchParams();
+  for (const k of ["view", "level", "mapMetric", "gran", "chartMetric"]) p.set(k, state[k]);
+  p.set("sel", (state.selected[state.level] || []).join(","));
+  history.replaceState(null, "", "#" + p.toString());
+}
+
+function selectedIds() {
+  const level = state.level;
+  const valid = new Set(rowsFor(level).filter(hasBaseline).map(r => r.entity_id));
+  if (!state.selected[level]) {
+    // Default: the three largest movers, latest quarter vs baseline
+    const col = `load_growth_${LATEST_PAIR[0]}_vs_${LATEST_PAIR[1]}_gw`;
+    state.selected[level] = rowsFor(level).filter(r => valid.has(r.entity_id) && r[col] != null)
+      .sort((a, b) => Math.abs(b[col]) - Math.abs(a[col])).slice(0, 3).map(r => r.entity_id);
+  }
+  state.selected[level] = state.selected[level].filter(id => valid.has(id)).slice(0, MAX_SERIES);
+  const slots = colorSlots[level] ||= {};
+  for (const id of Object.keys(slots)) if (!state.selected[level].includes(id)) delete slots[id];
+  for (const id of state.selected[level]) {
+    if (slots[id] == null) {
+      const used = new Set(Object.values(slots));
+      slots[id] = [...Array(MAX_SERIES).keys()].find(i => !used.has(i));
+    }
+  }
+  return state.selected[level];
+}
+const seriesColor = id => css(`--series-${(colorSlots[state.level][id] ?? 0) + 1}`);
+
+function toggleSelected(id) {
+  const sel = selectedIds();
+  const i = sel.indexOf(id);
+  if (i >= 0) sel.splice(i, 1);
+  else if (sel.length < MAX_SERIES) sel.push(id);
+  render();
+}
+
+// ---------- Generic sortable table ----------
+function renderTable(container, columns, rows, opts = {}) {
+  const sort = container._sort ||= { key: opts.sortKey, dir: opts.sortDir || "desc" };
+  if (!columns.some(c => c.key === sort.key)) { sort.key = opts.sortKey; sort.dir = opts.sortDir || "desc"; }
+  const col = columns.find(c => c.key === sort.key);
+  const sorted = col ? [...rows].sort((a, b) => {
+    const va = col.value(a), vb = col.value(b);
+    if (va == null && vb == null) return 0;
+    if (va == null) return 1;
+    if (vb == null) return -1;
+    const c = typeof va === "string" ? va.localeCompare(vb) : va - vb;
+    return sort.dir === "asc" ? c : -c;
+  }) : rows;
+
+  const table = el("table", { class: "data" });
+  const tr = el("tr");
+  for (const c of columns) {
+    const th = el("th", { scope: "col", class: c.num ? "num" : "" }, c.label);
+    if (c.title) th.title = c.title;
+    if (c.sortable !== false) {
+      th.tabIndex = 0;
+      if (c.key === sort.key) th.setAttribute("aria-sort", sort.dir === "asc" ? "ascending" : "descending");
+      const go = () => {
+        if (sort.key === c.key) sort.dir = sort.dir === "asc" ? "desc" : "asc";
+        else { sort.key = c.key; sort.dir = c.num ? "desc" : "asc"; }
+        renderTable(container, columns, rows, opts);
+      };
+      th.addEventListener("click", go);
+      th.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } });
+    } else th.style.cursor = "default";
+    tr.append(th);
+  }
+  const thead = el("thead");
+  thead.append(tr);
+  table.append(thead);
+  const tbody = el("tbody");
+  for (const r of (opts.limit ? sorted.slice(0, opts.limit) : sorted)) {
+    const row = el("tr");
+    for (const c of columns) {
+      const td = el("td", { class: [c.num ? "num" : "", c.cls || ""].join(" ").trim() });
+      if (c.render) c.render(td, r); else td.textContent = c.format ? c.format(c.value(r)) : (c.value(r) ?? "");
+      row.append(td);
+    }
+    tbody.append(row);
+  }
+  table.append(tbody);
+  container.replaceChildren(table);
+}
+
+// ---------- Tiles ----------
+function renderTiles(tiles) {
+  const box = document.getElementById("tiles");
+  box.replaceChildren(...tiles.map(t => {
+    const d = el("div", { class: "tile" });
+    d.append(el("div", { class: "label" }, t.label), el("div", { class: "value" }, t.value));
+    if (t.sub) d.append(el("div", { class: "sub" }, t.sub));
+    return d;
+  }));
+}
+
+// ---------- Map view ----------
+let map, markerLayer, tileLayer, tileStyle;
+function mapConfig() {
+  return state.mapMetric === "peak"
+    ? { size: "peak_demand_gw_recent", pct: "peak_demand_growth_pct", abs: "peak_demand_growth_gw", prior: "peak_demand_gw_prior", unit: "GW", f: fmt.gw, df: fmt.dgw, noun: "Peak demand" }
+    : { size: "total_load_twh_recent", pct: "total_load_growth_pct", abs: "total_load_growth_twh", prior: "total_load_twh_prior", unit: "TWh", f: fmt.twh, df: fmt.dtwh, noun: "Total load" };
+}
+const binIndex = v => { let i = 0; while (i < BREAKS.length && v >= BREAKS[i]) i++; return i; };
+
+function ensureMap() {
+  if (!map) {
+    map = L.map("map", { scrollWheelZoom: false, zoomSnap: 0.25 }).setView([39.5, -97], 4);
+    markerLayer = L.layerGroup().addTo(map);
+  }
+  const style = css("--tiles");
+  if (style !== tileStyle) {
+    if (tileLayer) tileLayer.remove();
+    tileLayer = L.tileLayer(`https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/${style}/MapServer/tile/{z}/{y}/{x}`, {
+      attribution: "Tiles &copy; Esri &mdash; Esri, HERE, Garmin, &copy; OpenStreetMap contributors",
+      maxZoom: 10,
+    }).addTo(map);
+    tileStyle = style;
+  }
+}
+
+function tooltipNode(r, c) {
+  const box = el("div");
+  box.append(el("div", { class: "name" }, r.name), el("div", { class: "kind" }, `${TYPE_LABEL[r.entity_type] || r.entity_type} · ${r.entity_id}`));
+  const t = el("table");
+  const add = (label, value) => { const tr = el("tr"); tr.append(el("td", {}, label), el("td", { class: "v" }, value)); t.append(tr); };
+  add("Peak demand", `${fmt.gw(r.peak_demand_gw_recent)} GW`);
+  add("  change", `${fmt.dgw(r.peak_demand_growth_gw)} GW (${fmt.pct(r.peak_demand_growth_pct)})`);
+  add("Total load", `${fmt.twh(r.total_load_twh_recent)} TWh`);
+  add("  change", `${fmt.dtwh(r.total_load_growth_twh)} TWh (${fmt.pct(r.total_load_growth_pct)})`);
+  box.append(t);
+  return box;
+}
+
+function renderMap() {
+  const c = mapConfig();
+  const all = rowsFor(state.level).filter(r => r[c.size] != null && r[c.pct] != null);
+  const rw = DATA.meta.recent_window || [], pw = DATA.meta.prior_window || [];
+  const windowText = rw.length ? `${fmtDate(rw[0])} – ${fmtDate(rw[1])} vs ${fmtDate(pw[0])} – ${fmtDate(pw[1])}` : "";
+
+  const growing = all.filter(r => r[c.pct] > 0).length;
+  const totalRecent = all.reduce((s, r) => s + r[c.size], 0);
+  const both = all.filter(r => r[c.prior] != null);
+  const totalChange = both.reduce((s, r) => s + r[c.size], 0) / both.reduce((s, r) => s + r[c.prior], 0) * 100 - 100;
+  renderTiles([
+    { label: "Areas", value: String(all.length), sub: LEVELS.find(l => l.key === state.level).label },
+    { label: state.mapMetric === "peak" ? "Sum of area peaks" : "Total load", value: `${c.f(totalRecent)} ${c.unit}`, sub: "most recent 12 months" },
+    { label: "Change in total", value: fmt.pct(totalChange), sub: "vs prior 12 months" },
+    { label: "Median area change", value: fmt.pct(median(all.map(r => r[c.pct]))) },
+    { label: "Growing / declining", value: `${growing} / ${all.length - growing}` },
+  ]);
+
+  document.getElementById("map-title").textContent = `${c.noun}: change over the last 12 months`;
+  document.getElementById("map-note").textContent =
+    `${windowText}. Bubble size shows ${c.noun.toLowerCase()} in the recent 12 months; color shows % change. Hover a bubble for details.`;
+
+  ensureMap();
+  markerLayer.clearLayers();
+  const max = Math.max(...all.map(r => r[c.size]));
+  const [minR, maxR] = RADIUS[state.level];
+  const surface = css("--surface");
+  for (const r of [...all].sort((a, b) => b[c.size] - a[c.size])) {
+    if (r.latitude == null || r.longitude == null) continue;
+    const radius = minR + (maxR - minR) * Math.sqrt(Math.min(r[c.size] / max, 1));
+    L.circleMarker([r.latitude, r.longitude], {
+      radius, color: surface, weight: 2, fillColor: css(BIN_VARS[binIndex(r[c.pct])]), fillOpacity: 0.9,
+    }).bindTooltip(tooltipNode(r, c), { className: "tt", sticky: true, direction: "top", offset: [0, -8] })
+      .addTo(markerLayer);
+  }
+
+  // Legend: binned diverging scale with a neutral midpoint
+  const legend = document.getElementById("map-legend");
+  const bins = el("div", { class: "bins" });
+  const labels = ["< −10%", "−10 to −5", "−5 to −2", "±2%", "2 to 5", "5 to 10", "> 10%"];
+  BIN_VARS.forEach((v, i) => {
+    const b = el("div", { class: "bin" });
+    const sw = el("span", { class: "sw" }); sw.style.background = css(v);
+    b.append(sw, el("span", {}, labels[i]));
+    bins.append(b);
+  });
+  legend.replaceChildren(el("span", {}, "Change:"), bins, el("span", {}, "Red = decline, blue = growth"));
+
+  const nameCol = { key: "name", label: "Area", value: r => r.name, cls: "name" };
+  const cols = [
+    nameCol,
+    { key: "size", label: `Recent (${c.unit})`, num: true, value: r => r[c.size], format: c.f },
+    { key: "abs", label: `Change (${c.unit})`, num: true, value: r => r[c.abs], format: c.df },
+    { key: "pct", label: "Change (%)", num: true, value: r => r[c.pct], format: fmt.pct },
+  ];
+  const topBox = document.getElementById("top-table"), botBox = document.getElementById("bottom-table");
+  topBox._sort = { key: "pct", dir: "desc" }; botBox._sort = { key: "pct", dir: "asc" };
+  const up = all.filter(r => r[c.pct] > 0), down = all.filter(r => r[c.pct] < 0);
+  if (up.length) renderTable(topBox, cols, up, { sortKey: "pct", sortDir: "desc", limit: 10 });
+  else topBox.replaceChildren(el("div", { class: "empty" }, "No areas grew"));
+  if (down.length) renderTable(botBox, cols, down, { sortKey: "pct", sortDir: "asc", limit: 10 });
+  else botBox.replaceChildren(el("div", { class: "empty" }, "No areas declined"));
+  renderTable(document.getElementById("map-table"), [
+    { key: "id", label: "ID", value: r => r.entity_id },
+    nameCol,
+    { key: "type", label: "Type", value: r => TYPE_LABEL[r.entity_type] || r.entity_type, cls: "muted" },
+    { key: "prior", label: `Prior (${c.unit})`, num: true, value: r => r[c.prior], format: c.f },
+    ...cols.slice(1),
+  ], all, { sortKey: "pct", sortDir: "desc" });
+}
+
+// ---------- Trends view ----------
+function renderTrends() {
+  const level = state.level;
+  const rows = rowsFor(level).filter(hasBaseline);
+  const sel = selectedIds();
+  const ps = periods(state.gran, state.chartMetric);
+  const f = metricFmt(state.chartMetric);
+  const latest = ps[ps.length - 1];
+  const isGrowth = state.chartMetric !== "avg";
+  const unit = state.chartMetric === "growth_pct" ? "%" : "GW";
+  const periodWord = state.gran === "quarterly" ? "quarter" : "year";
+
+  // Tiles describe every area at this level, so they don't depend on the selection
+  const latestVals = rows.map(latest.get).filter(v => v != null);
+  if (isGrowth) {
+    const growing = latestVals.filter(v => v > 0).length;
+    renderTiles([
+      { label: "Latest " + periodWord, value: latest.label, sub: latest.title ? "vs " + latest.title.split(" vs ")[1] : "" },
+      { label: "Median area growth", value: f(median(latestVals)), sub: `${latest.title}` },
+      { label: "Growing / declining", value: `${growing} / ${latestVals.length - growing}`, sub: `areas, ${latest.label}` },
+      { label: "Areas", value: String(rows.length), sub: LEVELS.find(l => l.key === level).label },
+    ]);
+  } else {
+    renderTiles([
+      { label: "Latest " + periodWord, value: latest.label },
+      { label: "Total average demand", value: `${fmt.gw(latestVals.reduce((a, b) => a + b, 0))} GW`, sub: `all areas, ${latest.label}` },
+      { label: "Areas", value: String(rows.length), sub: LEVELS.find(l => l.key === level).label },
+    ]);
+  }
+
+  const titles = {
+    avg: `Average hourly demand by ${periodWord} (GW)`,
+    growth_gw: `Change in average demand vs baseline, by ${periodWord} (GW)`,
+    growth_pct: `Change in average demand vs baseline, by ${periodWord} (%)`,
+  };
+  document.getElementById("chart-title").textContent = titles[state.chartMetric];
+  document.getElementById("chart-note").textContent = isGrowth
+    ? `Each ${periodWord} is compared with the same ${state.gran === "quarterly" ? "quarter of the " : ""}baseline year, April 2022 – March 2023.`
+    : `Mean of hourly demand over each ${periodWord}. Years run April – March.`;
+
+  // Chips
+  const byId = Object.fromEntries(rows.map(r => [r.entity_id, r]));
+  document.getElementById("chips").replaceChildren(...sel.map(id => {
+    const chip = el("span", { class: "chip" });
+    const key = el("span", { class: "key" }); key.style.background = seriesColor(id);
+    const x = el("button", { type: "button", "aria-label": `Remove ${byId[id].name}` }, "×");
+    x.addEventListener("click", () => toggleSelected(id));
+    chip.append(key, el("span", {}, byId[id].name), x);
+    return chip;
+  }));
+  document.getElementById("pick-hint").textContent = sel.length >= MAX_SERIES
+    ? `Showing the maximum of ${MAX_SERIES} areas. Remove one to add another.` : "";
+
+  // Chart
+  const chartBox = document.getElementById("chart");
+  if (!sel.length) {
+    Plotly.purge(chartBox);
+    chartBox.replaceChildren(el("div", { class: "empty" }, "Add one or more areas above to chart them."));
+  } else {
+    if (chartBox.querySelector(".empty")) chartBox.replaceChildren();
+    const surface = css("--surface");
+    const traces = sel.map(id => {
+      const r = byId[id];
+      return {
+        type: "scatter", mode: "lines+markers", name: r.name,
+        x: ps.map(p => p.label), y: ps.map(p => p.get(r)),
+        line: { color: seriesColor(id), width: 2 },
+        marker: { color: seriesColor(id), size: 8, line: { color: surface, width: 2 } },
+        hovertemplate: `%{y:${state.chartMetric === "growth_pct" ? "+.1f" : state.chartMetric === "growth_gw" ? "+.2f" : ".1f"}}${unit === "%" ? "%" : " GW"}<extra>${r.name.replace(/[<>&]/g, "")}</extra>`,
+      };
+    });
+    const text2 = css("--text-secondary"), grid = css("--grid"), axis = css("--axis");
+    Plotly.react(chartBox, traces, {
+      margin: { l: 56, r: 16, t: 8, b: 48 },
+      paper_bgcolor: "rgba(0,0,0,0)", plot_bgcolor: "rgba(0,0,0,0)",
+      font: { family: 'system-ui, -apple-system, "Segoe UI", sans-serif', color: text2, size: 12 },
+      hovermode: "x unified",
+      hoverlabel: { bgcolor: surface, bordercolor: grid, font: { color: css("--text-primary") } },
+      xaxis: { type: "category", showgrid: false, linecolor: axis, tickcolor: axis, ticks: "outside", fixedrange: true },
+      yaxis: {
+        gridcolor: grid, zeroline: isGrowth, zerolinecolor: axis, zerolinewidth: 1, fixedrange: true,
+        ticksuffix: unit === "%" ? "%" : "", title: { text: unit === "%" ? "" : "GW", standoff: 8 },
+        rangemode: isGrowth ? "normal" : "tozero",
+      },
+      showlegend: false,  // the chips above the chart are the legend
+    }, { displayModeBar: false, responsive: true });
+  }
+
+  // Table: every area at this level, one column per period
+  const selSet = new Set(sel);
+  renderTable(document.getElementById("trend-table"), [
+    { key: "pick", label: "Chart", sortable: false, render: (td, r) => {
+      const cb = el("input", { type: "checkbox", "aria-label": `Show ${r.name} on chart` });
+      cb.checked = selSet.has(r.entity_id);
+      cb.disabled = !cb.checked && sel.length >= MAX_SERIES;
+      cb.addEventListener("change", () => toggleSelected(r.entity_id));
+      td.append(cb);
+      if (cb.checked) { const s = el("span", { class: "swatch" }); s.style.background = seriesColor(r.entity_id); td.append(s); }
+    } },
+    { key: "id", label: "ID", value: r => r.entity_id },
+    { key: "name", label: "Area", value: r => r.name, cls: "name" },
+    { key: "type", label: "Type", value: r => TYPE_LABEL[r.entity_type] || r.entity_type, cls: "muted" },
+    ...(level === "least_aggregated" ? [{ key: "parent", label: "Parent BA", value: r => r.parent, cls: "muted" }] : []),
+    ...[...ps].reverse().map(p => ({ key: "p:" + p.label, label: p.label, title: p.title, num: true, value: p.get, format: f })),
+  ], rows, { sortKey: "p:" + latest.label, sortDir: "desc" });
+}
+
+// Picker
+const search = document.getElementById("geo-search"), results = document.getElementById("geo-results");
+function renderResults() {
+  const q = search.value.trim().toLowerCase();
+  const sel = new Set(selectedIds());
+  const matches = rowsFor(state.level).filter(hasBaseline)
+    .filter(r => !sel.has(r.entity_id) && (!q || r.name.toLowerCase().includes(q) || r.entity_id.toLowerCase().includes(q)))
+    .sort((a, b) => a.name.localeCompare(b.name)).slice(0, 60);
+  results.replaceChildren(...matches.map(r => {
+    const b = el("button", { type: "button", role: "option" });
+    b.append(el("span", {}, r.name), el("span", { class: "id" }, r.entity_id));
+    b.addEventListener("click", () => { toggleSelected(r.entity_id); search.value = ""; results.hidden = true; search.focus(); });
+    return b;
+  }));
+  if (!matches.length) results.append(el("div", { class: "hint", style: "padding:6px 8px" }, "No matching areas"));
+  results.hidden = false;
+}
+search.addEventListener("input", renderResults);
+search.addEventListener("focus", renderResults);
+search.addEventListener("keydown", e => {
+  if (e.key === "Escape") { results.hidden = true; }
+  if (e.key === "ArrowDown") { e.preventDefault(); results.querySelector("button")?.focus(); }
+});
+results.addEventListener("keydown", e => {
+  const items = [...results.querySelectorAll("button")], i = items.indexOf(document.activeElement);
+  if (e.key === "ArrowDown") { e.preventDefault(); items[Math.min(i + 1, items.length - 1)]?.focus(); }
+  if (e.key === "ArrowUp") { e.preventDefault(); (i <= 0 ? search : items[i - 1]).focus(); }
+  if (e.key === "Escape") { results.hidden = true; search.focus(); }
+});
+document.addEventListener("click", e => { if (!e.target.closest(".picker")) results.hidden = true; });
+
+// ---------- Wiring ----------
+const levelSelect = document.getElementById("level");
+for (const l of LEVELS) levelSelect.append(el("option", { value: l.key }, l.label));
+levelSelect.addEventListener("change", () => { state.level = levelSelect.value; render(); });
+document.querySelectorAll(".seg").forEach(seg => seg.addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  state[seg.dataset.key] = b.dataset.value; render();
+}));
+
+function render() {
+  document.querySelectorAll(".seg").forEach(seg => seg.querySelectorAll("button")
+    .forEach(b => b.setAttribute("aria-pressed", String(b.dataset.value === state[seg.dataset.key]))));
+  levelSelect.value = state.level;
+  document.querySelectorAll("[data-view]").forEach(n => n.hidden = n.dataset.view !== state.view);
+  if (state.view === "map") { renderMap(); map.invalidateSize(); } else renderTrends();
+  writeHash();
+}
+
+const m = DATA.meta || {};
+document.getElementById("meta").textContent = [
+  m.latest_observation_utc ? `Data through ${fmtDate(m.latest_observation_utc.slice(0, 10))}` : "",
+  m.pudl_release ? (m.pudl_release === "local files" ? `PUDL data files updated ${m.pudl_updated}` : `PUDL ${m.pudl_release} release, updated ${m.pudl_updated}`) : "",
+  m.processed ? `processed ${m.processed}` : "",
+].filter(Boolean).join(" · ");
+
+readHash();
+render();
+window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", render);
+</script>
+</body>
+</html>

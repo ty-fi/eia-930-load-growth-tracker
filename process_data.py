@@ -2,10 +2,12 @@
 process_data.py — Aggregate EIA 930 hourly demand into growth metrics.
 
 Reads three PUDL parquet files (subregion, BA, regional), calculates rolling
-12-month peak demand and total load, computes year-over-year growth, and
-writes a unified CSV with two aggregation levels:
+12-month peak demand and total load plus quarterly growth vs a 2022-23
+baseline, and writes a unified CSV with three aggregation levels:
   - most_aggregated: regions + BAs not covered by any region (one dot per area)
+  - middle_aggregated: one row per balancing authority
   - least_aggregated: subregions + BAs without subregion data (most granular)
+It then rebuilds the static dashboard (docs/index.html) via build_site.py.
 
 Usage:
     python process_data.py                    # fetch PUDL stable data if newer, then process
@@ -14,9 +16,11 @@ Usage:
 """
 
 import argparse
+import json
 import pandas as pd
 from pathlib import Path
 
+from build_site import build_site
 from fetch_data import RELEASES, fetch_pudl
 
 INPUT_SUBREGION = Path("inputs/out_eia930__hourly_subregion_demand.parquet")
@@ -27,6 +31,7 @@ INPUT_BA_CENTROIDS = Path("inputs/ba_centroids.csv")
 INPUT_REGION_CENTROIDS = Path("inputs/region_centroids.csv")
 INPUT_BA_REGION_MAP = Path("inputs/ba_region_mapping.csv")
 OUTPUT_CSV = Path("inputs/growth_metrics.csv")
+OUTPUT_METADATA = Path("inputs/metadata.json")
 
 MIN_HOURS_FOR_COMPLETE_MONTH = 672  # 28 days * 24 hours
 
@@ -494,6 +499,25 @@ def main():
             print(f"  Total Load Growth:  {valid['total_load_growth_twh'].mean():+.2f} TWh mean")
 
     print(f"\nWindow: {recent_start.date()} -> {recent_end.date()} vs {prior_start.date()} -> {recent_start.date()}")
+
+    # Run metadata for the dashboard (window dates shown inclusive)
+    last_day = lambda end: (end - pd.Timedelta(hours=1)).date().isoformat()
+    pudl_updated = max(
+        pd.Timestamp(p.stat().st_mtime, unit="s") for p in (INPUT_SUBREGION, INPUT_OPERATIONS, INPUT_AGGREGATED)
+    )
+    metadata = {
+        "pudl_release": "local files" if args.skip_download else args.release,
+        "pudl_updated": pudl_updated.date().isoformat(),
+        "latest_observation_utc": str(ba_df["datetime_utc"].max()),
+        "recent_window": [recent_start.date().isoformat(), last_day(recent_end)],
+        "prior_window": [prior_start.date().isoformat(), last_day(recent_start)],
+        "processed": pd.Timestamp.now().date().isoformat(),
+    }
+    OUTPUT_METADATA.write_text(json.dumps(metadata, indent=2) + "\n")
+    print(f"Saved run metadata to {OUTPUT_METADATA}")
+
+    print()
+    build_site()
 
 
 if __name__ == "__main__":
