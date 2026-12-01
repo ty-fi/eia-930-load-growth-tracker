@@ -1,14 +1,27 @@
 {
   "pudl_release": "stable",
   "pudl_updated": "2026-11-10",
-  "latest_observation_utc": "2026-10-31 23:00:00",
+  "last_complete_month": "2026-10",
   "recent_window": [
-    "2025-11-01",
-    "2026-10-31"
+    "2025-11",
+    "2026-10"
   ],
   "prior_window": [
-    "2024-11-01",
-    "2025-10-31"
+    "2024-11",
+    "2025-10"
   ],
-  "processed": "2026-12-01"
+  "eia861_year": 2025,
+  "processed": "2026-12-01",
+  "thresholds": {
+    "estimated_caution": 0.1,
+    "estimated_unreliable": 0.5
+  },
+  "baselines": {
+    "fixed_year": 2022,
+    "long_first_year": 2017,
+    "long_baseline_types": [
+      "region",
+      "conus"
+    ]
+  }
 }

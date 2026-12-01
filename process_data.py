@@ -1,522 +1,302 @@
 """
-process_data.py — Aggregate EIA 930 hourly demand into growth metrics.
+process_data.py — Turn PUDL's EIA 930 hourly demand into dashboard metrics.
 
-Reads three PUDL parquet files (subregion, BA, regional), calculates rolling
-12-month peak demand and total load plus quarterly growth vs a 2022-23
-baseline, and writes a unified CSV with three aggregation levels:
-  - most_aggregated: regions + BAs not covered by any region (one dot per area)
-  - middle_aggregated: one row per balancing authority
-  - least_aggregated: subregions + BAs without subregion data (most granular)
-It then rebuilds the static dashboard (docs/index.html) via build_site.py.
+Steps:
+  1. Fetch source data from PUDL (fetch_data.py), unless --skip-download.
+  2. Build BA and region outlines from EIA-861 (boundaries.py).
+  3. Summarize hourly demand by month for every region, BA and subregion,
+     plus the Lower 48: average demand, peak hour, hours present, and the
+     share of demand PUDL estimated (imputed) rather than took as reported.
+  4. Derive quarterly averages (all quarters with three complete months) and
+     rolling 12-month peak and total load (recent vs prior 12 months).
+  5. Write inputs/growth_metrics.csv (one row per geography per level),
+     inputs/quarterly_metrics.csv (long format) and inputs/metadata.json,
+     then rebuild the static dashboard (build_site.py).
+
+Growth against a baseline year and the data-quality status of every value
+are computed on the page from these outputs, using the thresholds and
+baseline rules exported in metadata.json. See
+design-notes/2026-12-01-history-baselines-and-boundaries.md for the reasoning.
 
 Usage:
     python process_data.py                    # fetch PUDL stable data if newer, then process
     python process_data.py --release nightly  # use PUDL nightly build
-    python process_data.py --skip-download    # use parquet files already in inputs/
+    python process_data.py --skip-download    # use files already in inputs/
 """
 
 import argparse
 import json
-import pandas as pd
 from pathlib import Path
 
+import pandas as pd
+
+from boundaries import build_boundaries
 from build_site import build_site
 from fetch_data import RELEASES, fetch_pudl
 
-INPUT_SUBREGION = Path("inputs/out_eia930__hourly_subregion_demand.parquet")
-INPUT_OPERATIONS = Path("inputs/out_eia930__hourly_operations.parquet")
-INPUT_AGGREGATED = Path("inputs/out_eia930__hourly_aggregated_demand.parquet")
-INPUT_SUBREGION_CENTROIDS = Path("inputs/ba_subregion_centroids.csv")
-INPUT_BA_CENTROIDS = Path("inputs/ba_centroids.csv")
-INPUT_REGION_CENTROIDS = Path("inputs/region_centroids.csv")
-INPUT_BA_REGION_MAP = Path("inputs/ba_region_mapping.csv")
-OUTPUT_CSV = Path("inputs/growth_metrics.csv")
-OUTPUT_METADATA = Path("inputs/metadata.json")
+# ---------------------------------------------------------------------------
+# Configuration: every judgment call lives here
+# ---------------------------------------------------------------------------
+MIN_HOURS_FOR_COMPLETE_MONTH = 672   # 28 days x 24 hours
+ESTIMATED_CAUTION = 0.10             # > 10% of demand estimated by PUDL -> Caution
+ESTIMATED_UNRELIABLE = 0.50          # > 50% -> Unreliable
+FIXED_BASELINE_YEAR = 2022           # Apr 2022 - Mar 2023: the only baseline for BAs and subregions
+LONG_BASELINE_FIRST_YEAR = 2017      # regions and Lower 48 may use any baseline from Apr 2017 on
+HISTORY_START = "2015-07-01"         # first EIA 930 data
 
-MIN_HOURS_FOR_COMPLETE_MONTH = 672  # 28 days * 24 hours
+INPUTS = Path("inputs")
+OPERATIONS = INPUTS / "out_eia930__hourly_operations.parquet"
+SUBREGION = INPUTS / "out_eia930__hourly_subregion_demand.parquet"
+AGGREGATED = INPUTS / "out_eia930__hourly_aggregated_demand.parquet"
+BA_CODES = INPUTS / "core_eia__codes_balancing_authorities.parquet"
+SUBREGION_CODES = INPUTS / "core_eia__codes_balancing_authority_subregions.parquet"
+BA_POSITIONS = INPUTS / "ba_centroids.csv"              # fallback map positions (BAs without an outline)
+SUBREGION_POSITIONS = INPUTS / "ba_subregion_centroids.csv"
+BOUNDARIES = INPUTS / "boundaries.json"
+OUTPUT_ENTITIES = INPUTS / "growth_metrics.csv"
+OUTPUT_QUARTERLY = INPUTS / "quarterly_metrics.csv"
+OUTPUT_METADATA = INPUTS / "metadata.json"
 
-# Calendar quarters (Q1 = Jan-Mar, ..., Q4 = Oct-Dec), labeled e.g. "2024Q3".
-# Years are anchored on Q2: a "year" runs Q2 through the following Q1.
-# The baseline year is 2022Q2-2023Q1 (April 2022 - March 2023). Every later
-# complete quarter is compared against the baseline quarter of the same season.
-BASELINE_QUARTERS = {"Q2": "2022Q2", "Q3": "2022Q3", "Q4": "2022Q4", "Q1": "2023Q1"}
-FIRST_COMPARISON_QUARTER = pd.Period("2023Q2", freq="Q")
-
-
-def comparison_quarters(complete_quarters: list[str]) -> list[tuple[str, str]]:
-    """(recent, baseline) pairs for every complete quarter after the baseline year."""
-    pairs = []
-    for q in sorted(complete_quarters):
-        if pd.Period(q, freq="Q") >= FIRST_COMPARISON_QUARTER:
-            pairs.append((q, BASELINE_QUARTERS[q[-2:]]))
-    return pairs
+LOWER48_ID = "US48"
 
 
-def load_subregion_demand() -> pd.DataFrame:
-    """Load subregion-level demand (10 BAs, 90 subregions)."""
-    print("Loading subregion demand...")
-    df = pd.read_parquet(INPUT_SUBREGION)
-    df["demand_mwh"] = df["demand_imputed_pudl_mwh"].fillna(df["demand_reported_mwh"])
+# ---------------------------------------------------------------------------
+# Loading: hourly demand plus the MWh PUDL estimated, per entity
+# ---------------------------------------------------------------------------
+def load_ba_hourly(gen_only: set[str]) -> pd.DataFrame:
+    cols = ["datetime_utc", "balancing_authority_code_eia", "demand_reported_mwh",
+            "demand_imputed_pudl_mwh", "demand_imputed_pudl_mwh_imputation_code"]
+    df = pd.read_parquet(OPERATIONS, columns=cols)
+    df = df[~df.balancing_authority_code_eia.isin(gen_only)]
+    df["demand_mwh"] = df.demand_imputed_pudl_mwh.fillna(df.demand_reported_mwh)
+    df["estimated"] = df.demand_imputed_pudl_mwh_imputation_code.notna()
     df = df.dropna(subset=["demand_mwh"])
-    df["entity_id"] = df["balancing_authority_subregion_code_eia"]
-    df["ba_code"] = df["balancing_authority_code_eia"]
-    print(f"  {len(df):,} rows, {df['entity_id'].nunique()} subregions")
-    return df[["datetime_utc", "ba_code", "entity_id", "demand_mwh"]]
+    return df.rename(columns={"balancing_authority_code_eia": "entity_id"})[
+        ["datetime_utc", "entity_id", "demand_mwh", "estimated"]]
 
 
-def load_ba_demand() -> pd.DataFrame:
-    """Load BA-level demand (70 BAs)."""
-    print("Loading BA-level demand...")
-    df = pd.read_parquet(INPUT_OPERATIONS)
-    df["demand_mwh"] = df["demand_imputed_pudl_mwh"].fillna(df["demand_reported_mwh"])
+def load_subregion_hourly() -> tuple[pd.DataFrame, dict[str, str]]:
+    cols = ["datetime_utc", "balancing_authority_code_eia", "balancing_authority_subregion_code_eia",
+            "demand_reported_mwh", "demand_imputed_pudl_mwh", "demand_imputed_pudl_mwh_imputation_code"]
+    df = pd.read_parquet(SUBREGION, columns=cols)
+    df["demand_mwh"] = df.demand_imputed_pudl_mwh.fillna(df.demand_reported_mwh)
+    df["estimated"] = df.demand_imputed_pudl_mwh_imputation_code.notna()
     df = df.dropna(subset=["demand_mwh"])
-    df["entity_id"] = df["balancing_authority_code_eia"]
-    df["ba_code"] = df["balancing_authority_code_eia"]
-    print(f"  {len(df):,} rows, {df['entity_id'].nunique()} BAs")
-    return df[["datetime_utc", "ba_code", "entity_id", "demand_mwh"]]
+    # Parent BA as reported in the demand data itself (most recent assignment)
+    parent = (df.sort_values("datetime_utc")
+              .drop_duplicates("balancing_authority_subregion_code_eia", keep="last")
+              .set_index("balancing_authority_subregion_code_eia").balancing_authority_code_eia.to_dict())
+    df = df.rename(columns={"balancing_authority_subregion_code_eia": "entity_id"})
+    return df[["datetime_utc", "entity_id", "demand_mwh", "estimated"]], parent
 
 
-def load_region_demand() -> pd.DataFrame:
-    """Load regional demand (13 regions)."""
-    print("Loading regional demand...")
-    df = pd.read_parquet(INPUT_AGGREGATED)
-    df = df[df["aggregation_level"] == "region"].copy()
-    df["demand_mwh"] = df["demand_imputed_pudl_mwh"]
-    df = df.dropna(subset=["demand_mwh"])
-    df["entity_id"] = df["aggregation_group"]
-    df["ba_code"] = df["aggregation_group"]
-    print(f"  {len(df):,} rows, {df['entity_id'].nunique()} regions")
-    return df[["datetime_utc", "ba_code", "entity_id", "demand_mwh"]]
+def load_aggregate_hourly(level: str) -> pd.DataFrame:
+    """Region or Lower 48 totals from PUDL (already summed from BAs)."""
+    df = pd.read_parquet(AGGREGATED)
+    df = df[df.aggregation_level == level]
+    df = df.rename(columns={"aggregation_group": "entity_id", "demand_imputed_pudl_mwh": "demand_mwh"})
+    if level == "conus":
+        df["entity_id"] = LOWER48_ID
+    return df.dropna(subset=["demand_mwh"])[["datetime_utc", "entity_id", "demand_mwh"]]
 
 
-def filter_complete_months(df: pd.DataFrame, group_cols: list[str]) -> pd.DataFrame:
-    """Keep only rows belonging to complete calendar months."""
-    df = df.copy()
-    df["year"] = df["datetime_utc"].dt.year
-    df["month"] = df["datetime_utc"].dt.month
-
-    hours_per_month = (
-        df.groupby(group_cols + ["year", "month"])["datetime_utc"]
-        .nunique()
-        .reset_index(name="n_hours")
-    )
-
-    complete = hours_per_month[hours_per_month["n_hours"] >= MIN_HOURS_FOR_COMPLETE_MONTH][
-        group_cols + ["year", "month"]
-    ]
-
-    before = len(df)
-    df = df.merge(complete, on=group_cols + ["year", "month"], how="inner")
-    print(f"  Filtered to complete months: {before:,} -> {len(df):,} rows")
-    df = df.drop(columns=["year", "month"])
-    return df
-
-
-def assign_quarters(df: pd.DataFrame) -> pd.DataFrame:
-    """Add a calendar quarter_label column (e.g. '2024Q3') and a month key."""
-    df = df.copy()
-    df["quarter_label"] = df["datetime_utc"].dt.to_period("Q").astype(str)
-    df["month_key"] = df["datetime_utc"].dt.to_period("M")
-    return df
-
-
-def complete_quarters(df: pd.DataFrame) -> list[str]:
-    """Quarters for which all three months are present in the (filtered) data."""
-    df = assign_quarters(df[["datetime_utc"]])
-    months = df.groupby("quarter_label")["month_key"].nunique()
-    return sorted(months[months == 3].index.tolist())
-
-
-def compute_quarterly_stats(df: pd.DataFrame) -> pd.DataFrame:
+# ---------------------------------------------------------------------------
+# Monthly building blocks
+# ---------------------------------------------------------------------------
+def monthly(df: pd.DataFrame, estimated_mwh: pd.DataFrame | None = None) -> pd.DataFrame:
     """
-    Average hourly demand (GW) per entity per quarter. An entity-quarter is
-    kept only if all three of its months survived the completeness filter.
+    One row per entity-month: hours present, total and peak demand, MWh in
+    estimated hours, and whether the month is complete. For aggregates,
+    estimated_mwh supplies the estimated MWh per entity-month (from member BAs).
     """
-    df = assign_quarters(df)
-    stats = (
-        df.groupby(["entity_id", "quarter_label"])
-        .agg(demand_mwh=("demand_mwh", "mean"), n_months=("month_key", "nunique"))
-        .reset_index()
-    )
-    stats = stats[stats["n_months"] == 3]
-    stats["avg_demand_gw"] = stats["demand_mwh"] / 1000
-    return stats[["entity_id", "quarter_label", "avg_demand_gw"]]
+    df = df[df.datetime_utc >= HISTORY_START].copy()
+    df["month"] = df.datetime_utc.dt.to_period("M")
+    if "estimated" in df:
+        df["est_mwh"] = df.demand_mwh.where(df.estimated, 0.0)
+    g = df.groupby(["entity_id", "month"])
+    out = g.agg(hours=("datetime_utc", "nunique"), mwh=("demand_mwh", "sum"), peak_mwh=("demand_mwh", "max"))
+    if "est_mwh" in df:
+        out["est_mwh"] = g.est_mwh.sum()
+    out = out.reset_index()
+    if estimated_mwh is not None:
+        out = out.merge(estimated_mwh, on=["entity_id", "month"], how="left")
+    out["complete"] = out.hours >= MIN_HOURS_FOR_COMPLETE_MONTH
+    return out
 
 
-def compute_quarterly_growth(
-    quarterly_stats: pd.DataFrame,
-    growth_df: pd.DataFrame,
-    pairs: list[tuple[str, str]],
-) -> pd.DataFrame:
-    """
-    Merge quarterly averages into growth_df and compute YoY change
-    for each comparison quarter vs its baseline quarter.
-    """
-    # Pivot to wide: one column per quarter
-    pivoted = quarterly_stats.pivot(
-        index="entity_id", columns="quarter_label", values="avg_demand_gw"
-    ).reset_index()
-    pivoted.columns.name = None
-
-    # Rename quarter columns to avg_demand_{quarter}_gw
-    rename_map = {q: f"avg_demand_{q}_gw" for q in pivoted.columns if q != "entity_id"}
-    pivoted = pivoted.rename(columns=rename_map)
-
-    # Merge into growth_df
-    result = growth_df.merge(pivoted, on="entity_id", how="left")
-
-    # Compute growth for each comparison quarter
-    for recent_q, baseline_q in pairs:
-        recent_col = f"avg_demand_{recent_q}_gw"
-        baseline_col = f"avg_demand_{baseline_q}_gw"
-        abs_col = f"load_growth_{recent_q}_vs_{baseline_q}_gw"
-        pct_col = f"load_growth_{recent_q}_vs_{baseline_q}_pct"
-
-        if recent_col in result.columns and baseline_col in result.columns:
-            result[abs_col] = result[recent_col] - result[baseline_col]
-            result[pct_col] = (
-                (result[recent_col] - result[baseline_col])
-                / result[baseline_col]
-                * 100
-            )
-        else:
-            result[abs_col] = None
-            result[pct_col] = None
-
-    return result
+def member_estimated_mwh(ba_hourly_all: pd.DataFrame, region_of: dict[str, str]) -> pd.DataFrame:
+    """Estimated MWh per region-month and Lower-48-month, summed from member BAs."""
+    df = ba_hourly_all[ba_hourly_all.datetime_utc >= HISTORY_START]
+    df = df.assign(month=df.datetime_utc.dt.to_period("M"), est_mwh=df.demand_mwh.where(df.estimated, 0.0))
+    by_ba = df.groupby(["entity_id", "month"], as_index=False).est_mwh.sum()
+    by_ba["region"] = by_ba.entity_id.map(region_of)
+    region = by_ba.dropna(subset=["region"]).groupby(["region", "month"], as_index=False).est_mwh.sum()
+    region = region.rename(columns={"region": "entity_id"})
+    us = by_ba.groupby("month", as_index=False).est_mwh.sum().assign(entity_id=LOWER48_ID)
+    return pd.concat([region, us], ignore_index=True)
 
 
-def compute_windows(df: pd.DataFrame) -> tuple[pd.Timestamp, pd.Timestamp, pd.Timestamp]:
-    """Determine the rolling 12-month comparison windows (end is exclusive)."""
-    latest = df["datetime_utc"].max()
-    recent_end = latest + pd.Timedelta(hours=1)
-    recent_start = recent_end - pd.DateOffset(years=1)
-    prior_start = recent_start - pd.DateOffset(years=1)
-
-    print(f"  Latest observation: {latest}")
-    print(f"  Recent year window: {recent_start.date()} -> {recent_end.date()}")
-    print(f"  Prior year window:  {prior_start.date()} -> {recent_start.date()}  (end exclusive)")
-
-    return recent_start, recent_end, prior_start
+def quarterly(m: pd.DataFrame) -> pd.DataFrame:
+    """Quarterly average demand (GW) and estimated share; only quarters with 3 complete months."""
+    c = m[m.complete].copy()
+    c["quarter"] = c.month.dt.asfreq("Q").astype(str)
+    q = c.groupby(["entity_id", "quarter"]).agg(
+        n=("month", "nunique"), mwh=("mwh", "sum"), hours=("hours", "sum"), est_mwh=("est_mwh", "sum"))
+    q = q[q.n == 3].reset_index()
+    q["avg_demand_gw"] = q.mwh / q.hours / 1000
+    q["estimated_share"] = q.est_mwh / q.mwh
+    return q[["entity_id", "quarter", "avg_demand_gw", "estimated_share"]]
 
 
-def compute_growth(
-    df: pd.DataFrame,
-    recent_start: pd.Timestamp,
-    recent_end: pd.Timestamp,
-    prior_start: pd.Timestamp,
-    group_col: str,
-) -> pd.DataFrame:
-    """Compute peak demand and total load growth for each entity."""
-    key = [group_col]
-
-    def window_stats(start, end, label):
-        mask = (df["datetime_utc"] >= start) & (df["datetime_utc"] < end)
-        subset = df.loc[mask]
-        stats = subset.groupby(key)["demand_mwh"].agg(["max", "sum"]).reset_index()
-        stats.columns = key + [f"peak_demand_mwh_{label}", f"total_load_mwh_{label}"]
-        print(f"  {label} window: {len(subset):,} rows, {stats.shape[0]} entities")
-        return stats
-
-    recent = window_stats(recent_start, recent_end, "recent")
-    prior = window_stats(prior_start, recent_start, "prior")
-
-    merged = prior.merge(recent, on=key, how="outer")
-
-    merged["peak_demand_gw_recent"] = merged["peak_demand_mwh_recent"] / 1000
-    merged["peak_demand_gw_prior"] = merged["peak_demand_mwh_prior"] / 1000
-    merged["total_load_twh_recent"] = merged["total_load_mwh_recent"] / 1e6
-    merged["total_load_twh_prior"] = merged["total_load_mwh_prior"] / 1e6
-
-    merged["peak_demand_growth_gw"] = merged["peak_demand_gw_recent"] - merged["peak_demand_gw_prior"]
-    merged["peak_demand_growth_pct"] = (
-        (merged["peak_demand_mwh_recent"] - merged["peak_demand_mwh_prior"])
-        / merged["peak_demand_mwh_prior"]
-        * 100
-    )
-    merged["total_load_growth_twh"] = merged["total_load_twh_recent"] - merged["total_load_twh_prior"]
-    merged["total_load_growth_pct"] = (
-        (merged["total_load_mwh_recent"] - merged["total_load_mwh_prior"])
-        / merged["total_load_mwh_prior"]
-        * 100
-    )
-
-    return merged
-
-
-GROWTH_COLS = [
-    "peak_demand_gw_recent",
-    "peak_demand_gw_prior",
-    "peak_demand_growth_gw",
-    "peak_demand_growth_pct",
-    "total_load_twh_recent",
-    "total_load_twh_prior",
-    "total_load_growth_twh",
-    "total_load_growth_pct",
-]
-
-
-def growth_columns(pairs: list[tuple[str, str]]) -> list[str]:
-    """Output metric columns: rolling 12-month metrics, then quarterly columns."""
-    cols = list(GROWTH_COLS)
-    for recent_q, baseline_q in pairs:
-        cols.append(f"avg_demand_{recent_q}_gw")
-        cols.append(f"load_growth_{recent_q}_vs_{baseline_q}_gw")
-        cols.append(f"load_growth_{recent_q}_vs_{baseline_q}_pct")
-    for q in sorted(BASELINE_QUARTERS.values()):
-        cols.append(f"avg_demand_{q}_gw")
-    return cols
-
-
-def build_most_aggregated(
-    region_growth: pd.DataFrame,
-    ba_growth: pd.DataFrame,
-    ba_region_map: dict[str, str],
-    region_centroids: pd.DataFrame,
-    ba_centroids: pd.DataFrame,
-    cols: list[str],
-) -> pd.DataFrame:
-    """
-    Most aggregated view: one dot per area, coarsest available.
-    - Show regions (13 dots) for areas covered by regions
-    - Show BAs for areas NOT covered by any region
-    """
-    # Find BAs not mapped to any region
-    mapped_bas = set(ba_region_map.keys())
-    all_bas = set(ba_growth["entity_id"].tolist())
-    unmapped_bas = all_bas - mapped_bas
-
-    rows = []
-
-    # Add regions
-    for _, r in region_growth.iterrows():
-        rc = r["entity_id"]
-        centroid = region_centroids[region_centroids["region_code"] == rc]
-        rows.append({
-            "agg_level": "most_aggregated",
-            "entity_id": rc,
-            "display_name": centroid["region_name"].values[0] if len(centroid) > 0 else rc,
-            "entity_type": "region",
-            "latitude": centroid["latitude"].values[0] if len(centroid) > 0 else None,
-            "longitude": centroid["longitude"].values[0] if len(centroid) > 0 else None,
-            **{col: r.get(col) for col in cols},
+def rolling_windows(m: pd.DataFrame, last_month: pd.Period) -> pd.DataFrame:
+    """Peak and total load in the recent 12 complete months vs the prior 12, with coverage."""
+    out = []
+    for label, end in (("recent", last_month), ("prior", last_month - 12)):
+        w = m[(m.month > end - 12) & (m.month <= end) & m.complete]
+        s = w.groupby("entity_id").agg(months=("month", "nunique"), peak=("peak_mwh", "max"),
+                                       mwh=("mwh", "sum"), est=("est_mwh", "sum"))
+        s = pd.DataFrame({
+            f"peak_demand_gw_{label}": s.peak / 1000,
+            f"total_load_twh_{label}": s.mwh / 1e6,
+            f"complete_months_{label}": s.months,
+            f"estimated_share_{label}": s.est / s.mwh,
         })
-
-    # Add unmapped BAs
-    for ba_id in sorted(unmapped_bas):
-        ba_row = ba_growth[ba_growth["entity_id"] == ba_id]
-        if len(ba_row) == 0:
-            continue
-        r = ba_row.iloc[0]
-        centroid = ba_centroids[ba_centroids["ba_code"] == ba_id]
-        rows.append({
-            "agg_level": "most_aggregated",
-            "entity_id": ba_id,
-            "display_name": centroid["ba_name"].values[0] if len(centroid) > 0 else ba_id,
-            "entity_type": "ba",
-            "latitude": centroid["latitude"].values[0] if len(centroid) > 0 else None,
-            "longitude": centroid["longitude"].values[0] if len(centroid) > 0 else None,
-            **{col: r.get(col) for col in cols},
-        })
-
-    return pd.DataFrame(rows)
+        out.append(s)
+    r = out[0].join(out[1], how="outer")
+    r["peak_demand_growth_gw"] = r.peak_demand_gw_recent - r.peak_demand_gw_prior
+    r["peak_demand_growth_pct"] = r.peak_demand_growth_gw / r.peak_demand_gw_prior * 100
+    r["total_load_growth_twh"] = r.total_load_twh_recent - r.total_load_twh_prior
+    r["total_load_growth_pct"] = r.total_load_growth_twh / r.total_load_twh_prior * 100
+    r[["complete_months_recent", "complete_months_prior"]] = r[["complete_months_recent", "complete_months_prior"]].fillna(0)
+    return r.reset_index()
 
 
-def build_middle_aggregated(
-    ba_growth: pd.DataFrame,
-    ba_centroids: pd.DataFrame,
-    cols: list[str],
-) -> pd.DataFrame:
-    """
-    Middle aggregation: one dot per balancing authority with data.
-    """
-    rows = []
-    for _, r in ba_growth.iterrows():
-        ba_id = r["entity_id"]
-        centroid = ba_centroids[ba_centroids["ba_code"] == ba_id]
-        rows.append({
-            "agg_level": "middle_aggregated",
-            "entity_id": ba_id,
-            "display_name": centroid["ba_name"].values[0] if len(centroid) > 0 else ba_id,
-            "entity_type": "ba",
-            "ba_code": ba_id,
-            "latitude": centroid["latitude"].values[0] if len(centroid) > 0 else None,
-            "longitude": centroid["longitude"].values[0] if len(centroid) > 0 else None,
-            **{col: r.get(col) for col in cols},
-        })
-    return pd.DataFrame(rows)
-
-
-def build_least_aggregated(
-    subregion_growth: pd.DataFrame,
-    ba_growth: pd.DataFrame,
-    subregion_centroids: pd.DataFrame,
-    ba_centroids: pd.DataFrame,
-    cols: list[str],
-) -> pd.DataFrame:
-    """
-    Least aggregated view: most granular available per area.
-    - Show subregions for BAs that have subregion data
-    - Show BAs for BAs that don't have subregion data
-    """
-    # BAs listed in the subregion reference file are represented by their subregions
-    bas_with_sub_data = set(subregion_centroids["ba_code"].unique())
-
-    rows = []
-
-    # Add subregions (for BAs that have subregion data)
-    for _, r in subregion_growth.iterrows():
-        entity = r["entity_id"]
-        centroid = subregion_centroids[subregion_centroids["subregion_code"] == entity]
-        ba_code = centroid["ba_code"].values[0] if len(centroid) > 0 else ""
-        rows.append({
-            "agg_level": "least_aggregated",
-            "entity_id": entity,
-            "display_name": centroid["subregion_name"].values[0] if len(centroid) > 0 else entity,
-            "entity_type": "subregion",
-            "ba_code": ba_code,
-            "latitude": centroid["latitude"].values[0] if len(centroid) > 0 else None,
-            "longitude": centroid["longitude"].values[0] if len(centroid) > 0 else None,
-            **{col: r.get(col) for col in cols},
-        })
-
-    # Add BAs that don't have subregion data
-    for _, r in ba_growth.iterrows():
-        ba_id = r["entity_id"]
-        if ba_id in bas_with_sub_data:
-            continue  # already represented by subregions
-        centroid = ba_centroids[ba_centroids["ba_code"] == ba_id]
-        rows.append({
-            "agg_level": "least_aggregated",
-            "entity_id": ba_id,
-            "display_name": centroid["ba_name"].values[0] if len(centroid) > 0 else ba_id,
-            "entity_type": "ba",
-            "ba_code": ba_id,
-            "latitude": centroid["latitude"].values[0] if len(centroid) > 0 else None,
-            "longitude": centroid["longitude"].values[0] if len(centroid) > 0 else None,
-            **{col: r.get(col) for col in cols},
-        })
-
-    return pd.DataFrame(rows)
-
-
+# ---------------------------------------------------------------------------
 def main():
-    parser = argparse.ArgumentParser(description="Build inputs/growth_metrics.csv from PUDL EIA 930 data.")
+    parser = argparse.ArgumentParser(description="Build dashboard metrics from PUDL EIA 930 data.")
     parser.add_argument("--release", choices=RELEASES, default="stable", help="PUDL release to fetch")
-    parser.add_argument("--skip-download", action="store_true", help="use parquet files already in inputs/")
+    parser.add_argument("--skip-download", action="store_true", help="use files already in inputs/")
     args = parser.parse_args()
 
-    print("=" * 60)
-    print("EIA 930 Load Growth Data Processing")
-    print("=" * 60)
-
+    print("=" * 60 + "\nEIA 930 Load Growth Data Processing\n" + "=" * 60)
     if not args.skip_download:
         fetch_pudl(args.release)
         print()
 
-    # Load all three sources
-    sub_df = load_subregion_demand()
-    ba_df = load_ba_demand()
-    reg_df = load_region_demand()
+    # Reference data from PUDL
+    codes = pd.read_parquet(BA_CODES)
+    gen_only = set(codes[codes.is_generation_only.fillna(False)].code)
+    ba_name = codes.set_index("code").description.to_dict()
+    region_of = codes.set_index("code").balancing_authority_region_code_eia.str.lower().dropna().to_dict()
+    region_name = (codes.dropna(subset=["balancing_authority_region_code_eia"])
+                   .assign(r=lambda d: d.balancing_authority_region_code_eia.str.lower())
+                   .drop_duplicates("r").set_index("r").balancing_authority_region_name_eia.to_dict())
+    sub_codes = pd.read_parquet(SUBREGION_CODES)
+    sub_name = sub_codes.set_index("balancing_authority_subregion_code_eia").balancing_authority_subregion_name_eia.to_dict()
+    retired = codes.set_index("code").balancing_authority_retirement_date.dropna().astype(str).to_dict()
+    print(f"Excluding {len(gen_only)} generation-only BAs: {', '.join(sorted(gen_only))}")
 
-    # Filter to complete months
-    print("\nFiltering to complete months...")
-    sub_df = filter_complete_months(sub_df, ["ba_code", "entity_id"])
-    ba_df = filter_complete_months(ba_df, ["ba_code", "entity_id"])
-    reg_df = filter_complete_months(reg_df, ["ba_code", "entity_id"])
+    # Hourly data -> monthly building blocks
+    print("Loading hourly demand...")
+    ba_all = load_ba_hourly(gen_only=set())          # all BAs, for region estimated shares
+    ba = ba_all[~ba_all.entity_id.isin(gen_only)]
+    sub, sub_parent = load_subregion_hourly()
+    est_agg = member_estimated_mwh(ba_all, region_of)
+    print("Summarizing by month...")
+    m_ba = monthly(ba)
+    m_sub = monthly(sub)
+    m_reg = monthly(load_aggregate_hourly("region"), est_agg)
+    m_us = monthly(load_aggregate_hourly("conus"), est_agg)
+    for m in (m_reg, m_us):
+        m["est_mwh"] = m.est_mwh.fillna(0.0)
 
-    # Compute windows
-    print("\nDetermining rolling 12-month windows...")
-    recent_start, recent_end, prior_start = compute_windows(ba_df)
+    last_month = m_ba[m_ba.complete].month.max()
+    print(f"  Last complete month: {last_month}")
 
-    # Compute growth for each raw level
-    print("\n--- Subregion growth ---")
-    sub_growth = compute_growth(sub_df, recent_start, recent_end, prior_start, "entity_id")
+    # Outlines (also give label points for BA and region bubbles)
+    outlines = build_boundaries(keep_bas=set(m_ba.entity_id))
+    ba_pts = {f["properties"]["id"]: (f["properties"]["lat"], f["properties"]["lon"]) for f in outlines["ba"]["features"]}
+    reg_pts = {f["properties"]["id"]: (f["properties"]["lat"], f["properties"]["lon"]) for f in outlines["region"]["features"]}
+    ba_fallback = pd.read_csv(BA_POSITIONS).set_index("ba_code")[["latitude", "longitude"]].apply(tuple, axis=1).to_dict()
+    sub_pos = pd.read_csv(SUBREGION_POSITIONS).set_index("subregion_code")[["latitude", "longitude"]].apply(tuple, axis=1).to_dict()
 
-    print("\n--- BA growth ---")
-    ba_growth = compute_growth(ba_df, recent_start, recent_end, prior_start, "entity_id")
+    # Entity tables
+    entity_types = {"region": m_reg, "conus": m_us, "ba": m_ba, "subregion": m_sub}
+    quarterly_rows, windows = [], {}
+    for etype, m in entity_types.items():
+        q = quarterly(m).assign(entity_type=etype)
+        quarterly_rows.append(q)
+        windows[etype] = rolling_windows(m, last_month).set_index("entity_id")
 
-    print("\n--- Region growth ---")
-    reg_growth = compute_growth(reg_df, recent_start, recent_end, prior_start, "entity_id")
+    def entity_row(level, etype, eid):
+        w = windows[etype].loc[eid].to_dict() if eid in windows[etype].index else {}
+        if etype == "region":
+            name, parent, region, pos = region_name.get(eid, eid.upper()), "", eid, reg_pts.get(eid)
+        elif etype == "conus":
+            name, parent, region, pos = "Lower 48 states", "", "", None
+        elif etype == "ba":
+            name, parent, region = ba_name.get(eid, eid), "", region_of.get(eid, "")
+            pos = ba_pts.get(eid) or ba_fallback.get(eid)
+        else:
+            parent = sub_parent.get(eid, "")
+            name, region, pos = sub_name.get(eid, eid), region_of.get(parent, ""), sub_pos.get(eid)
+        return {
+            "agg_level": level, "entity_type": etype, "entity_id": eid, "display_name": name,
+            "parent_ba": parent, "region": region,
+            "latitude": pos[0] if pos else None, "longitude": pos[1] if pos else None,
+            "has_outline": (etype == "region" and eid in reg_pts) or (etype == "ba" and eid in ba_pts),
+            "retired": retired.get(eid, "") if etype == "ba" else "",
+            **w,
+        }
 
-    # Compute quarterly averages and YoY growth vs baseline
-    print("\n--- Quarterly subregion stats ---")
-    sub_qstats = compute_quarterly_stats(sub_df)
-    print(f"  {len(sub_qstats)} entity-quarter combos, {sub_qstats['entity_id'].nunique()} entities")
-
-    print("--- Quarterly BA stats ---")
-    ba_qstats = compute_quarterly_stats(ba_df)
-    print(f"  {len(ba_qstats)} entity-quarter combos, {ba_qstats['entity_id'].nunique()} entities")
-
-    print("--- Quarterly region stats ---")
-    reg_qstats = compute_quarterly_stats(reg_df)
-    print(f"  {len(reg_qstats)} entity-quarter combos, {reg_qstats['entity_id'].nunique()} entities")
-
-    print("\nComputing quarterly growth vs baseline...")
-    pairs = comparison_quarters(complete_quarters(ba_df))
-    print(f"  Comparison quarters: {pairs[0][0]} -> {pairs[-1][0]} ({len(pairs)} quarters)")
-    sub_growth = compute_quarterly_growth(sub_qstats, sub_growth, pairs)
-    ba_growth = compute_quarterly_growth(ba_qstats, ba_growth, pairs)
-    reg_growth = compute_quarterly_growth(reg_qstats, reg_growth, pairs)
-    cols = growth_columns(pairs)
-
-    # Load reference data
-    ba_region_map_df = pd.read_csv(INPUT_BA_REGION_MAP)
-    ba_region_map = dict(zip(ba_region_map_df["ba_code"], ba_region_map_df["region_code"]))
-
-    sub_centroids = pd.read_csv(INPUT_SUBREGION_CENTROIDS)
-    ba_centroids = pd.read_csv(INPUT_BA_CENTROIDS)
-    region_centroids = pd.read_csv(INPUT_REGION_CENTROIDS)
-
-    # Build aggregated levels
-    print("\nBuilding most_aggregated level...")
-    most = build_most_aggregated(reg_growth, ba_growth, ba_region_map, region_centroids, ba_centroids, cols)
-    print(f"  {len(most)} dots ({len(most[most['entity_type']=='region'])} regions + {len(most[most['entity_type']=='ba'])} unmapped BAs)")
-
-    print("\nBuilding middle_aggregated level...")
-    middle = build_middle_aggregated(ba_growth, ba_centroids, cols)
-    print(f"  {len(middle)} dots (all BAs)")
-
-    print("\nBuilding least_aggregated level...")
-    least = build_least_aggregated(sub_growth, ba_growth, sub_centroids, ba_centroids, cols)
-    print(f"  {len(least)} dots ({len(least[least['entity_type']=='subregion'])} subregions + {len(least[least['entity_type']=='ba'])} BAs)")
-
-    # Combine and save
-    result = pd.concat([most, middle, least], ignore_index=True)
-    result.to_csv(OUTPUT_CSV, index=False)
-    print(f"\nSaved {len(result)} rows to {OUTPUT_CSV}")
-
-    # Summary
-    print("\n" + "=" * 60)
-    print("SUMMARY")
-    print("=" * 60)
-    for level in ["most_aggregated", "middle_aggregated", "least_aggregated"]:
-        subset = result[result["agg_level"] == level]
-        valid = subset.dropna(subset=["peak_demand_growth_gw"])
-        print(f"\n{level} ({len(valid)} with growth data):")
-        if len(valid) > 0:
-            print(f"  Peak Demand Growth: {valid['peak_demand_growth_gw'].mean():+.2f} GW mean")
-            print(f"  Total Load Growth:  {valid['total_load_growth_twh'].mean():+.2f} TWh mean")
-
-    print(f"\nWindow: {recent_start.date()} -> {recent_end.date()} vs {prior_start.date()} -> {recent_start.date()}")
-
-    # Run metadata for the dashboard (window dates shown inclusive)
-    last_day = lambda end: (end - pd.Timedelta(hours=1)).date().isoformat()
-    pudl_updated = max(
-        pd.Timestamp(p.stat().st_mtime, unit="s") for p in (INPUT_SUBREGION, INPUT_OPERATIONS, INPUT_AGGREGATED)
+    bas = sorted(m_ba.entity_id.unique())
+    subs = sorted(m_sub.entity_id.unique())
+    bas_with_subs = {sub_parent[s] for s in subs if s in sub_parent}
+    rows = (
+        [entity_row("most_aggregated", "region", r) for r in sorted(m_reg.entity_id.unique())]
+        + [entity_row("most_aggregated", "conus", LOWER48_ID)]
+        + [entity_row("middle_aggregated", "ba", b) for b in bas]
+        + [entity_row("least_aggregated", "subregion", s) for s in subs]
+        + [entity_row("least_aggregated", "ba", b) for b in bas if b not in bas_with_subs]
     )
+    entities = pd.DataFrame(rows)
+    entities.to_csv(OUTPUT_ENTITIES, index=False)
+    qdf = pd.concat(quarterly_rows, ignore_index=True)[["entity_type", "entity_id", "quarter", "avg_demand_gw", "estimated_share"]]
+    qdf.to_csv(OUTPUT_QUARTERLY, index=False)
+    print(f"\nSaved {len(entities)} rows to {OUTPUT_ENTITIES} and {len(qdf):,} entity-quarters to {OUTPUT_QUARTERLY}")
+    for level, n in entities.agg_level.value_counts().items():
+        print(f"  {level}: {n}")
+
+    # Sanity check: subregion positions should fall inside their parent BA's outline
+    try:
+        from shapely.geometry import Point, shape
+        polys = {f["properties"]["id"]: shape(f["geometry"]) for f in outlines["ba"]["features"]}
+        outside = [s for s in subs if sub_parent.get(s) in polys and s in sub_pos
+                   and not polys[sub_parent[s]].buffer(0.5).contains(Point(sub_pos[s][1], sub_pos[s][0]))]
+        if outside:
+            print(f"  Note: subregion positions outside their parent BA outline: {', '.join(outside)}")
+    except ImportError:
+        pass
+
+    # Metadata for the page
+    pudl_updated = max(pd.Timestamp(p.stat().st_mtime, unit="s") for p in (OPERATIONS, SUBREGION, AGGREGATED))
     metadata = {
         "pudl_release": "local files" if args.skip_download else args.release,
         "pudl_updated": pudl_updated.date().isoformat(),
-        "latest_observation_utc": str(ba_df["datetime_utc"].max()),
-        "recent_window": [recent_start.date().isoformat(), last_day(recent_end)],
-        "prior_window": [prior_start.date().isoformat(), last_day(recent_start)],
+        "last_complete_month": str(last_month),
+        "recent_window": [str(last_month - 11), str(last_month)],
+        "prior_window": [str(last_month - 23), str(last_month - 12)],
+        "eia861_year": outlines["eia861_year"],
         "processed": pd.Timestamp.now().date().isoformat(),
+        "thresholds": {"estimated_caution": ESTIMATED_CAUTION, "estimated_unreliable": ESTIMATED_UNRELIABLE},
+        "baselines": {
+            "fixed_year": FIXED_BASELINE_YEAR,
+            "long_first_year": LONG_BASELINE_FIRST_YEAR,
+            "long_baseline_types": ["region", "conus"],
+        },
     }
     OUTPUT_METADATA.write_text(json.dumps(metadata, indent=2) + "\n")
-    print(f"Saved run metadata to {OUTPUT_METADATA}")
-
-    print()
+    print(f"Saved run metadata to {OUTPUT_METADATA}\n")
     build_site()
 
 

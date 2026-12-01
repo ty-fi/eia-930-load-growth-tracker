@@ -1,10 +1,16 @@
 """
 build_site.py — Build the static dashboard (docs/index.html).
 
-Embeds inputs/growth_metrics.csv and inputs/metadata.json into
-site/template.html, producing a single self-contained page that GitHub Pages
-serves from docs/. process_data.py calls this automatically; run it on its
-own after editing the template:
+Embeds the pipeline outputs into site/template.html, producing one
+self-contained page that GitHub Pages serves from docs/:
+
+- inputs/growth_metrics.csv    one row per geography per level (rolling 12-month metrics)
+- inputs/quarterly_metrics.csv quarterly average demand and estimated share
+- inputs/boundaries.json       simplified BA and region outlines
+- inputs/metadata.json         data dates, thresholds and baseline rules
+
+process_data.py calls this automatically. Run it on its own after editing
+the template:
 
     python build_site.py
 """
@@ -15,32 +21,52 @@ from pathlib import Path
 
 import pandas as pd
 
-METRICS_CSV = Path("inputs/growth_metrics.csv")
-METADATA_JSON = Path("inputs/metadata.json")
+INPUTS = Path("inputs")
+ENTITIES_CSV = INPUTS / "growth_metrics.csv"
+QUARTERLY_CSV = INPUTS / "quarterly_metrics.csv"
+BOUNDARIES_JSON = INPUTS / "boundaries.json"
+METADATA_JSON = INPUTS / "metadata.json"
 TEMPLATE = Path("site/template.html")
 OUTPUT = Path("docs/index.html")
 PLACEHOLDER = "/*__DASHBOARD_DATA__*/null"
 
 
-def _clean(value):
+def _clean(value, digits=4):
     """JSON-safe value: NaN -> None, floats rounded to keep the page small."""
     if isinstance(value, float):
-        if math.isnan(value):
-            return None
-        return round(value, 4)
+        return None if math.isnan(value) else round(value, digits)
+    if isinstance(value, (bool,)):
+        return value
     return value
 
 
 def build_site() -> Path:
-    df = pd.read_csv(METRICS_CSV)
-    rows = [
-        {k: _clean(v) for k, v in rec.items() if _clean(v) is not None}
-        for rec in df.to_dict(orient="records")
-    ]
+    entities = pd.read_csv(ENTITIES_CSV, dtype={"entity_id": str})
+    rows = []
+    for rec in entities.to_dict(orient="records"):
+        row = {k: _clean(v) for k, v in rec.items()}
+        rows.append({k: v for k, v in row.items() if v is not None and v != ""})
+
+    # Quarterly series as compact arrays aligned to one shared quarter list
+    q = pd.read_csv(QUARTERLY_CSV, dtype={"entity_id": str})
+    quarters = sorted(q.quarter.unique())
+    idx = {k: i for i, k in enumerate(quarters)}
+    series = {}
+    for (etype, eid), g in q.groupby(["entity_type", "entity_id"]):
+        avg = [None] * len(quarters)
+        est = [None] * len(quarters)
+        for r in g.itertuples():
+            avg[idx[r.quarter]] = _clean(r.avg_demand_gw, 3)
+            est[idx[r.quarter]] = _clean(r.estimated_share, 3)
+        series[f"{etype}:{eid}"] = {"avg": avg, "est": est}
+
+    outlines = json.loads(BOUNDARIES_JSON.read_text()) if BOUNDARIES_JSON.exists() else None
     meta = json.loads(METADATA_JSON.read_text()) if METADATA_JSON.exists() else {}
-    payload = json.dumps({"meta": meta, "rows": rows}, separators=(",", ":"))
-    # Keep the JSON from closing the surrounding <script> element
-    payload = payload.replace("</", "<\\/")
+    payload = json.dumps(
+        {"meta": meta, "rows": rows, "quarters": quarters, "series": series, "outlines": outlines},
+        separators=(",", ":"),
+    )
+    payload = payload.replace("</", "<\\/")   # keep the JSON from closing the <script> element
 
     template = TEMPLATE.read_text(encoding="utf-8")
     if PLACEHOLDER not in template:
@@ -48,7 +74,7 @@ def build_site() -> Path:
     OUTPUT.parent.mkdir(exist_ok=True)
     OUTPUT.write_text(template.replace(PLACEHOLDER, payload), encoding="utf-8")
     (OUTPUT.parent / ".nojekyll").touch()
-    print(f"Built {OUTPUT} ({OUTPUT.stat().st_size / 1024:,.0f} KB, {len(rows)} rows)")
+    print(f"Built {OUTPUT} ({OUTPUT.stat().st_size / 1024:,.0f} KB, {len(rows)} rows, {len(quarters)} quarters)")
     return OUTPUT
 
 

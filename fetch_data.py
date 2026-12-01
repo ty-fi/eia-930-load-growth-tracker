@@ -1,18 +1,19 @@
 """
-fetch_data.py — Download the EIA 930 parquet files from PUDL into inputs/.
+fetch_data.py — Download source data into inputs/.
 
-Files are fetched from Catalyst Cooperative's public S3 bucket. A file is
-downloaded only if it is missing locally or the remote copy is newer. After a
-download, the local file's modification time is set to the remote
-Last-Modified time, so later runs can tell whether anything changed.
+- EIA 930 hourly demand, BA/subregion code tables and EIA-861 service
+  territory and sales tables, from Catalyst Cooperative's PUDL S3 bucket
+- Census cartographic-boundary county shapes (for map outlines)
 
-The parquet files are gitignored; only the derived growth_metrics.csv is
-committed.
+A file is downloaded only if it is missing locally or the remote copy has
+changed (by Last-Modified and size). After a download, the local file's
+modification time is set to the remote Last-Modified time. Downloaded files
+are gitignored.
 
 Usage:
-    python fetch_data.py                    # stable release (default)
-    python fetch_data.py --release nightly  # latest nightly build
-    python fetch_data.py --force            # re-download even if up to date
+    python fetch_data.py                    # PUDL stable release (default)
+    python fetch_data.py --release nightly  # PUDL nightly build
+    python fetch_data.py --force            # re-download everything
 """
 
 import argparse
@@ -30,7 +31,14 @@ PUDL_TABLES = [
     "out_eia930__hourly_operations",
     "out_eia930__hourly_subregion_demand",
     "out_eia930__hourly_aggregated_demand",
+    "core_eia__codes_balancing_authorities",
+    "core_eia__codes_balancing_authority_subregions",
+    "core_eia861__yearly_service_territory",
+    "core_eia861__yearly_sales",
 ]
+
+COUNTY_SHAPES_URL = "https://www2.census.gov/geo/tiger/GENZ2024/shp/cb_2024_us_county_20m.zip"
+COUNTY_SHAPES = INPUT_DIR / "cb_2024_us_county_20m.zip"
 
 
 def _remote_info(url: str) -> tuple[float, int]:
@@ -50,30 +58,34 @@ def _download(url: str, dest: Path, remote_mtime: float) -> None:
     os.utime(dest, (remote_mtime, remote_mtime))
 
 
+def fetch(url: str, dest: Path, force: bool = False) -> Path:
+    """Download url to dest unless the local copy is already current."""
+    remote_mtime, remote_len = _remote_info(url)
+    up_to_date = (
+        dest.exists()
+        and dest.stat().st_size == remote_len
+        and abs(dest.stat().st_mtime - remote_mtime) < 1
+    )
+    if up_to_date and not force:
+        print(f"  {dest.name}: up to date")
+    else:
+        print(f"  {dest.name}: downloading {remote_len / 1e6:,.1f} MB...")
+        _download(url, dest, remote_mtime)
+    return dest
+
+
 def fetch_pudl(release: str = "stable", force: bool = False) -> list[Path]:
-    """Ensure all PUDL tables are present and current in inputs/. Returns local paths."""
+    """Ensure all source files are present and current in inputs/."""
     if release not in RELEASES:
         raise ValueError(f"release must be one of {RELEASES}, got {release!r}")
-
     INPUT_DIR.mkdir(exist_ok=True)
-    paths = []
     print(f"Checking PUDL {release} release...")
-    for table in PUDL_TABLES:
-        url = f"{PUDL_BASE_URL}/{release}/{table}.parquet"
-        dest = INPUT_DIR / f"{table}.parquet"
-        remote_mtime, remote_len = _remote_info(url)
-
-        up_to_date = (
-            dest.exists()
-            and dest.stat().st_size == remote_len
-            and abs(dest.stat().st_mtime - remote_mtime) < 1
-        )
-        if up_to_date and not force:
-            print(f"  {dest.name}: up to date")
-        else:
-            print(f"  {dest.name}: downloading {remote_len / 1e6:,.0f} MB...")
-            _download(url, dest, remote_mtime)
-        paths.append(dest)
+    paths = [
+        fetch(f"{PUDL_BASE_URL}/{release}/{t}.parquet", INPUT_DIR / f"{t}.parquet", force)
+        for t in PUDL_TABLES
+    ]
+    print("Checking Census county shapes...")
+    paths.append(fetch(COUNTY_SHAPES_URL, COUNTY_SHAPES, force))
     return paths
 
 

@@ -17,6 +17,7 @@
   --text-secondary: #666666;
   --grid: #e7e7e7;
   --axis: #c2c2c2;
+  --outline: #8c8c8c;
   --border: rgba(11,11,11,0.10);
   --accent: #257de0;
   --accent-wash: rgba(37,125,224,0.10);
@@ -37,6 +38,7 @@
     --text-secondary: #9c9c9c;
     --grid: #303030;
     --axis: #474747;
+    --outline: #7a7a7a;
     --border: rgba(255,255,255,0.10);
     --accent: #338ced;
     --accent-wash: rgba(51,140,237,0.16);
@@ -57,6 +59,7 @@
   --text-secondary: #9c9c9c;
   --grid: #303030;
   --axis: #474747;
+  --outline: #7a7a7a;
   --border: rgba(255,255,255,0.10);
   --accent: #338ced;
   --accent-wash: rgba(51,140,237,0.16);
@@ -83,13 +86,10 @@ header p { margin: 0; color: var(--text-secondary); max-width: 80ch; }
 a { color: var(--accent); }
 
 /* Controls: one row above the content they scope */
-.controls {
-  display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: flex-end;
-  margin: 24px 0 16px;
-}
-.control { display: flex; flex-direction: column; gap: 4px; }
+.controls { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: flex-end; margin: 24px 0 16px; }
+.control { display: flex; flex-direction: column; gap: 4px; min-width: 0; max-width: 100%; }
 .control > span { font-size: 12px; color: var(--text-secondary); }
-.control { min-width: 0; max-width: 100%; }
+.control .fixed { min-height: 34px; display: flex; align-items: center; color: var(--text-secondary); font-size: 13px; }
 .seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); padding: 2px; }
 .seg button {
   font: inherit; border: 0; background: transparent; color: var(--text-secondary);
@@ -101,6 +101,8 @@ select, input[type="search"] {
   font: inherit; color: var(--text-primary); background: var(--surface);
   border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; min-height: 34px;
 }
+label.check { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; font-size: 13px; color: var(--text-secondary); cursor: pointer; }
+label.check input { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; }
 button:focus-visible, select:focus-visible, input:focus-visible, th:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* Stat tiles */
@@ -118,19 +120,22 @@ button:focus-visible, select:focus-visible, input:focus-visible, th:focus-visibl
 .leaflet-container { font: inherit; }
 .leaflet-tooltip.tt {
   background: var(--surface); color: var(--text-primary); border: 1px solid var(--border);
-  border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,0.15); padding: 8px 10px;
+  border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,0.15); padding: 8px 10px; max-width: 320px; white-space: normal;
 }
 .leaflet-tooltip.tt::before { display: none; }
 .tt .name { font-weight: 600; }
 .tt .kind { color: var(--text-secondary); font-size: 12px; }
 .tt table { border-collapse: collapse; margin-top: 4px; font-variant-numeric: tabular-nums; }
-.tt td { padding: 1px 0; }
+.tt td { padding: 1px 0; white-space: nowrap; }
 .tt td.v { text-align: right; font-weight: 600; padding-left: 12px; }
+.tt .flagnote { margin-top: 6px; font-size: 12px; color: var(--text-secondary); }
 
 .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; margin-top: 12px; font-size: 12px; color: var(--text-secondary); }
 .legend .bins { display: inline-flex; gap: 2px; align-items: center; }
 .legend .bin { display: inline-flex; flex-direction: column; align-items: center; gap: 2px; }
 .legend .sw { width: 64px; height: 10px; border-radius: 2px; }
+.legend .hollow { display: inline-block; width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--text-secondary); vertical-align: middle; margin-right: 4px; }
+.legend .outline-key { display: inline-block; width: 18px; height: 0; border-top: 1px solid var(--outline); vertical-align: middle; margin-right: 4px; }
 
 .two-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
 
@@ -153,12 +158,17 @@ button:focus-visible, select:focus-visible, input:focus-visible, th:focus-visibl
   display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border); border-radius: 999px;
   padding: 2px 4px 2px 10px; font-size: 13px; background: var(--surface);
 }
-.chip .key { width: 14px; height: 2px; border-radius: 1px; }
+.chip .key { width: 14px; height: 0; border-top: 2px solid; }
+.chip .key.dashed { border-top-style: dashed; }
 .chip button { border: 0; background: transparent; color: var(--text-secondary); cursor: pointer; font-size: 16px; line-height: 1; padding: 2px 6px; border-radius: 999px; }
 .chip button:hover { background: var(--hover-wash); color: var(--text-primary); }
 .hint { font-size: 12px; color: var(--text-secondary); margin-top: 6px; }
 #chart { width: 100%; height: 460px; }
 .empty { display: grid; place-items: center; height: 200px; color: var(--text-secondary); }
+
+/* Data-quality flags: always icon + label, never color alone */
+.flag { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-secondary); white-space: nowrap; cursor: help; }
+.flag .icon { font-size: 13px; line-height: 1; }
 
 /* Tables */
 .table-wrap { overflow: auto; max-height: 560px; border: 1px solid var(--border); border-radius: 8px; }
@@ -175,8 +185,10 @@ table.data th[aria-sort="descending"]::after { content: " ▼"; font-size: 10px;
 table.data tbody tr:hover { background: var(--hover-wash); }
 table.data td.name { white-space: normal; min-width: 180px; }
 table.data td.muted { color: var(--text-secondary); }
+table.data td.flagged { color: var(--text-secondary); opacity: 0.75; }
+table.data td.flagged.f2 { text-decoration: line-through; text-decoration-color: var(--axis); }
 table.data input[type="checkbox"] { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; vertical-align: middle; }
-.swatch { display: inline-block; width: 14px; height: 2px; border-radius: 1px; vertical-align: middle; margin-left: 6px; }
+.swatch { display: inline-block; width: 14px; height: 0; border-top: 2px solid; vertical-align: middle; margin-left: 6px; }
 
 details summary { cursor: pointer; font-weight: 600; }
 details[open] summary { margin-bottom: 12px; }
@@ -224,6 +236,13 @@ footer ul { padding-left: 18px; margin: 4px 0 12px; }
         <button type="button" data-value="avg">Average demand (GW)</button>
       </div>
     </div>
+    <div class="control" data-view="trends" id="baseline-control"><span>Baseline year</span>
+      <select id="baseline" aria-label="Baseline year"></select>
+      <div class="fixed" id="baseline-fixed" title="Balancing authorities and subregions use a fixed recent baseline because their boundaries change over time. Choose EIA regions for longer baselines."></div>
+    </div>
+    <div class="control"><span>Data quality</span>
+      <label class="check"><input type="checkbox" id="exclude-flagged" checked> Leave flagged areas out of summaries</label>
+    </div>
   </div>
 
   <div class="tiles" id="tiles"></div>
@@ -256,7 +275,7 @@ footer ul { padding-left: 18px; margin: 4px 0 12px; }
     </div>
     <div class="card">
       <h2>All areas</h2>
-      <p class="note">Newest period first. Tick a row to add it to the chart. Click a column header to sort.</p>
+      <p class="note">Newest period first. Tick a row to add it to the chart. Click a column header to sort. Gray values are flagged; hover the Data column for the reason.</p>
       <div class="table-wrap" id="trend-table"></div>
     </div>
   </section>
@@ -264,78 +283,118 @@ footer ul { padding-left: 18px; margin: 4px 0 12px; }
   <footer>
     <h2>Method</h2>
     <ul>
-      <li><b>Map:</b> peak hourly demand and total load over the most recent 12 complete months, compared with the 12 months before.</li>
-      <li><b>Growth over time:</b> average hourly demand per calendar quarter, compared with the same quarter of the baseline year, April 2022 – March 2023. Years run April – March, and only complete years are shown.</li>
-      <li>Months with fewer than 28 days of hourly data are excluded. Demand uses PUDL's imputed values, falling back to EIA-reported values.</li>
+      <li><b>Map:</b> peak hourly demand and total load over the most recent 12 complete months, compared with the 12 months before. Outlines are approximate, built from the counties each balancing authority serves (EIA-861).</li>
+      <li><b>Growth over time:</b> average hourly demand per calendar quarter, compared with the same quarter of a baseline year (April – March). Long baselines are offered for EIA regions and the Lower 48 only, because utilities move between balancing authorities over time and those moves largely cancel out within a region. Balancing authorities and subregions use a fixed April 2022 – March 2023 baseline.</li>
+      <li><b>Data quality:</b> values are flagged <span class="flag"><span class="icon">⚠</span>Caution</span> when more than <span id="th-caution"></span> of demand in the period or its baseline was estimated by PUDL rather than reported, and <span class="flag"><span class="icon">⊘</span>Unreliable</span> above <span id="th-unreliable"></span> or when a 12-month window is missing months. Months with fewer than 28 days of hourly data are excluded.</li>
+      <li>Generation-only balancing authorities (which serve no customers) are excluded. Demand uses PUDL's imputed values, falling back to EIA-reported values.</li>
     </ul>
-    <p>Source code and data: <a href="https://github.com/ty-fi/eia-930-load-growth-tracker">github.com/ty-fi/eia-930-load-growth-tracker</a> (<a href="https://github.com/ty-fi/eia-930-load-growth-tracker/blob/main/inputs/growth_metrics.csv">download CSV</a>).</p>
+    <p>Source code, data and design notes: <a href="https://github.com/ty-fi/eia-930-load-growth-tracker">github.com/ty-fi/eia-930-load-growth-tracker</a> · <a href="https://github.com/ty-fi/eia-930-load-growth-tracker/blob/main/design-notes/2026-12-01-history-baselines-and-boundaries.md">why it works this way</a> · <a href="https://github.com/ty-fi/eia-930-load-growth-tracker/blob/main/inputs/growth_metrics.csv">download CSV</a></p>
   </footer>
 </div>
 
 <script>
 const DATA = /*__DASHBOARD_DATA__*/null;
 
+const META = DATA.meta || {};
+const TH = META.thresholds || { estimated_caution: 0.10, estimated_unreliable: 0.50 };
+const BL = META.baselines || { fixed_year: 2022, long_first_year: 2017, long_baseline_types: ["region", "conus"] };
 const LEVELS = [
-  { key: "most_aggregated", label: "EIA regions" },
-  { key: "middle_aggregated", label: "Balancing authorities" },
-  { key: "least_aggregated", label: "Subregions (where reported) + BAs" },
+  { key: "most_aggregated", label: "EIA regions + Lower 48", outlines: "region" },
+  { key: "middle_aggregated", label: "Balancing authorities", outlines: "ba" },
+  { key: "least_aggregated", label: "Subregions (where reported) + BAs", outlines: "ba" },
 ];
-const TYPE_LABEL = { region: "Region", ba: "Balancing authority", subregion: "Subregion" };
+const LONG_BASELINE_LEVEL = "most_aggregated";
+const TYPE_LABEL = { region: "Region", conus: "Lower 48 total", ba: "Balancing authority", subregion: "Subregion" };
 const MAX_SERIES = 8;
-const BREAKS = [-10, -5, -2, 2, 5, 10];   // % change bins for the map
+const BREAKS = [-10, -5, -2, 2, 5, 10];
 const BIN_VARS = ["--div-neg-3", "--div-neg-2", "--div-neg-1", "--div-mid", "--div-pos-1", "--div-pos-2", "--div-pos-3"];
 const RADIUS = { most_aggregated: [10, 40], middle_aggregated: [6, 30], least_aggregated: [4, 22] };
+const FLAG = { 1: { icon: "⚠", label: "Caution" }, 2: { icon: "⊘", label: "Unreliable" } };
 
 // ---------- Data prep ----------
-const keys = new Set(DATA.rows.flatMap(r => Object.keys(r)));
-const QUARTERS = [...keys].map(k => k.match(/^avg_demand_(\d{4}Q\d)_gw$/)).filter(Boolean).map(m => m[1]).sort();
-const PAIRS = [...keys].map(k => k.match(/^load_growth_(\d{4}Q\d)_vs_(\d{4}Q\d)_gw$/)).filter(Boolean)
-  .map(m => [m[1], m[2]]).sort((a, b) => a[0].localeCompare(b[0]));
-const YEARS = QUARTERS.filter(q => q.endsWith("Q2")).map(q => {
-  const y = +q.slice(0, 4);
-  return { label: `${y}–${String(y + 1).slice(2)}`, quarters: [`${y}Q2`, `${y}Q3`, `${y}Q4`, `${y + 1}Q1`] };
-}).filter(y => y.quarters.every(q => QUARTERS.includes(q)));
-const BASE_YEAR = YEARS[0];
-const LATEST_PAIR = PAIRS[PAIRS.length - 1];
-
+const QUARTERS = DATA.quarters;
+const QI = Object.fromEntries(QUARTERS.map((q, i) => [q, i]));
+const EMPTY = { avg: [], est: [] };
 for (const r of DATA.rows) {
-  r.name = r.entity_type === "subregion" && r.ba_code ? `${r.ba_code} – ${r.display_name}` : r.display_name;
-  r.parent = r.entity_type === "subregion" ? (r.ba_code || "") : "";
-  r.yearly = {};
-  for (const y of YEARS) {
-    const vals = y.quarters.map(q => r[`avg_demand_${q}_gw`]);
-    r.yearly[y.label] = vals.every(v => v != null) ? vals.reduce((a, b) => a + b, 0) / 4 : null;
-  }
+  r.key = `${r.entity_type}:${r.entity_id}`;
+  r.s = DATA.series[r.key] || EMPTY;
+  r.name = r.entity_type === "subregion" && r.parent_ba ? `${r.parent_ba} – ${r.display_name}` : r.display_name;
 }
 const rowsFor = level => DATA.rows.filter(r => r.agg_level === level);
 
-// Periods and values for the trends view
-function periods(gran, metric) {
-  if (gran === "quarterly") {
-    if (metric === "avg") return QUARTERS.map(q => ({ label: q, get: r => r[`avg_demand_${q}_gw`] }));
-    const suf = metric === "growth_pct" ? "pct" : "gw";
-    return PAIRS.map(([q, b]) => ({ label: q, title: `${q} vs ${b}`, get: r => r[`load_growth_${q}_vs_${b}_${suf}`] }));
-  }
-  if (metric === "avg") return YEARS.map(y => ({ label: y.label, get: r => r.yearly[y.label] }));
-  return YEARS.slice(1).map(y => ({
-    label: y.label, title: `${y.label} vs ${BASE_YEAR.label}`,
-    get: r => {
-      const v = r.yearly[y.label], b = r.yearly[BASE_YEAR.label];
-      if (v == null || b == null) return null;
-      return metric === "growth_pct" ? (v - b) / b * 100 : v - b;
-    },
-  }));
+// April–March years with all four quarters in the data
+const YEARS = [];
+for (const q of QUARTERS) if (q.endsWith("Q2")) {
+  const y = +q.slice(0, 4), qs = [`${y}Q2`, `${y}Q3`, `${y}Q4`, `${y + 1}Q1`];
+  if (qs.every(x => x in QI)) YEARS.push({ y, label: `${y}–${String(y + 1).slice(2)}`, quarters: qs });
 }
-const hasBaseline = r => BASE_YEAR.quarters.every(q => r[`avg_demand_${q}_gw`] != null);
+const yearLabel = y => `${y}–${String(y + 1).slice(2)}`;
+const baselineChoices = YEARS.filter(Y => Y.y >= BL.long_first_year && Y.y < YEARS[YEARS.length - 1].y).map(Y => Y.y);
+
+// Value + estimated share for one quarter or one year
+function qv(r, q) {
+  const i = QI[q];
+  return i == null ? { v: null, est: null } : { v: r.s.avg[i] ?? null, est: r.s.est[i] ?? null };
+}
+function yv(r, y) {
+  const Y = YEARS.find(Z => Z.y === y);
+  if (!Y) return { v: null, est: null };
+  const parts = Y.quarters.map(q => qv(r, q));
+  if (parts.some(p => p.v == null)) return { v: null, est: null };
+  const v = parts.reduce((a, p) => a + p.v, 0) / 4;
+  const est = parts.reduce((a, p) => a + (p.est ?? 0) * p.v, 0) / (v * 4);
+  return { v, est };
+}
+
+// ---------- Data-quality status (objective: share of demand PUDL estimated) ----------
+const pctTxt = x => `${Math.round(x * 100)}%`;
+function estStatus(est, what) {
+  if (est == null) return { s: 0 };
+  if (est > TH.estimated_unreliable) return { s: 2, why: `${pctTxt(est)} of ${what} demand estimated by PUDL` };
+  if (est > TH.estimated_caution) return { s: 1, why: `${pctTxt(est)} of ${what} demand estimated by PUDL` };
+  return { s: 0 };
+}
+const worse = (...st) => st.reduce((a, b) => (b.s > a.s ? b : a), { s: 0 });
+
+// Baseline in effect for the current level
+const longBaselineAllowed = () => state.level === LONG_BASELINE_LEVEL;
+const baselineYear = () => longBaselineAllowed() ? state.baseline : BL.fixed_year;
+function baselineQuarter(q, B) {
+  const n = q.slice(4);
+  return n === "Q1" ? `${B + 1}Q1` : `${B}${n}`;
+}
+
+// Columns for the trends view: label, value getter, status getter
+function periods(gran, metric) {
+  const B = baselineYear();
+  const growth = (v, b) => (v == null || b == null) ? null : metric === "growth_pct" ? (v - b) / b * 100 : v - b;
+  if (gran === "quarterly") {
+    if (metric === "avg") return QUARTERS.map(q => ({ label: q, cell: r => { const x = qv(r, q); return { v: x.v, st: estStatus(x.est, q) }; } }));
+    return QUARTERS.filter(q => q > `${B + 1}Q1`).map(q => {
+      const bq = baselineQuarter(q, B);
+      return { label: q, title: `${q} vs ${bq}`, cell: r => {
+        const a = qv(r, q), b = qv(r, bq);
+        return { v: growth(a.v, b.v), st: worse(estStatus(a.est, q), estStatus(b.est, `${bq} (baseline)`)) };
+      } };
+    });
+  }
+  if (metric === "avg") return YEARS.map(Y => ({ label: Y.label, cell: r => { const x = yv(r, Y.y); return { v: x.v, st: estStatus(x.est, Y.label) }; } }));
+  return YEARS.filter(Y => Y.y > B).map(Y => ({ label: Y.label, title: `${Y.label} vs ${yearLabel(B)}`, cell: r => {
+    const a = yv(r, Y.y), b = yv(r, B);
+    return { v: growth(a.v, b.v), st: worse(estStatus(a.est, Y.label), estStatus(b.est, `${yearLabel(B)} (baseline)`)) };
+  } }));
+}
+const hasBaseline = r => yv(r, baselineYear()).v != null;
 
 // ---------- Formatting ----------
 const nf = (d) => new Intl.NumberFormat("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
+const sign = v => v > 0 ? "+" : v < 0 ? "−" : "";
 const fmt = {
   gw: v => v == null ? "—" : nf(v >= 100 ? 0 : 1).format(v),
-  dgw: v => v == null ? "—" : (v > 0 ? "+" : v < 0 ? "−" : "") + nf(2).format(Math.abs(v)),
+  dgw: v => v == null ? "—" : sign(v) + nf(2).format(Math.abs(v)),
   twh: v => v == null ? "—" : nf(v >= 100 ? 0 : 1).format(v),
-  dtwh: v => v == null ? "—" : (v > 0 ? "+" : v < 0 ? "−" : "") + nf(2).format(Math.abs(v)),
-  pct: v => v == null ? "—" : (v > 0 ? "+" : v < 0 ? "−" : "") + nf(1).format(Math.abs(v)) + "%",
+  dtwh: v => v == null ? "—" : sign(v) + nf(2).format(Math.abs(v)),
+  pct: v => v == null ? "—" : sign(v) + nf(1).format(Math.abs(v)) + "%",
 };
 const metricFmt = m => m === "growth_pct" ? fmt.pct : m === "growth_gw" ? fmt.dgw : fmt.gw;
 const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -349,52 +408,62 @@ const median = arr => {
   const s = [...arr].sort((a, b) => a - b), n = s.length;
   return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : null;
 };
-const fmtDate = iso => iso ? new Date(iso + "T00:00:00Z").toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" }) : "";
+const monthTxt = ym => ym ? new Date(ym + "-01T00:00:00Z").toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" }) : "";
+function flagNode(st) {
+  if (!st || !st.s) return null;
+  const f = el("span", { class: "flag", title: st.why || "" });
+  f.append(el("span", { class: "icon", "aria-hidden": "true" }, FLAG[st.s].icon), el("span", {}, FLAG[st.s].label));
+  return f;
+}
 
-// ---------- State (mirrored in the URL hash so views can be shared) ----------
-const state = { view: "trends", level: "most_aggregated", mapMetric: "load", gran: "quarterly", chartMetric: "growth_pct", selected: {} };
-const colorSlots = {};  // level -> {entity_id: slot index}; color follows the entity
+// ---------- State (mirrored in the URL hash) ----------
+const state = {
+  view: "trends", level: "most_aggregated", mapMetric: "load", gran: "quarterly", chartMetric: "growth_pct",
+  baseline: BL.fixed_year, excludeFlagged: true, selected: {},
+};
+const colorSlots = {};
 
 function readHash() {
   const p = new URLSearchParams(location.hash.slice(1));
   for (const k of ["view", "level", "mapMetric", "gran", "chartMetric"]) if (p.get(k)) state[k] = p.get(k);
+  if (p.get("baseline") && baselineChoices.includes(+p.get("baseline"))) state.baseline = +p.get("baseline");
+  if (p.get("excl") != null) state.excludeFlagged = p.get("excl") !== "0";
   if (!LEVELS.some(l => l.key === state.level)) state.level = "most_aggregated";
   if (p.get("sel") != null) state.selected[state.level] = p.get("sel").split(",").filter(Boolean);
 }
 function writeHash() {
   const p = new URLSearchParams();
-  for (const k of ["view", "level", "mapMetric", "gran", "chartMetric"]) p.set(k, state[k]);
+  for (const k of ["view", "level", "mapMetric", "gran", "chartMetric", "baseline"]) p.set(k, state[k]);
+  p.set("excl", state.excludeFlagged ? "1" : "0");
   p.set("sel", (state.selected[state.level] || []).join(","));
   history.replaceState(null, "", "#" + p.toString());
 }
 
 function selectedIds() {
   const level = state.level;
-  const valid = new Set(rowsFor(level).filter(hasBaseline).map(r => r.entity_id));
+  const valid = new Set(rowsFor(level).map(r => r.key));
   if (!state.selected[level]) {
-    // Default: the three largest movers, latest quarter vs baseline
-    const col = `load_growth_${LATEST_PAIR[0]}_vs_${LATEST_PAIR[1]}_gw`;
-    state.selected[level] = rowsFor(level).filter(r => valid.has(r.entity_id) && r[col] != null)
-      .sort((a, b) => Math.abs(b[col]) - Math.abs(a[col])).slice(0, 3).map(r => r.entity_id);
+    // Default: Lower 48 (region level) plus the largest unflagged movers in the latest quarter
+    const ps = periods("quarterly", "growth_gw"), last = ps[ps.length - 1];
+    const movers = rowsFor(level).filter(r => r.entity_type !== "conus").map(r => ({ r, c: last.cell(r) }))
+      .filter(x => x.c.v != null && x.c.st.s === 0).sort((a, b) => Math.abs(b.c.v) - Math.abs(a.c.v));
+    const conus = rowsFor(level).filter(r => r.entity_type === "conus").map(r => r.key);
+    state.selected[level] = [...conus, ...movers.slice(0, 3 - conus.length).map(x => x.r.key)];
   }
-  state.selected[level] = state.selected[level].filter(id => valid.has(id)).slice(0, MAX_SERIES);
+  state.selected[level] = state.selected[level].map(k => k.includes(":") ? k : (rowsFor(level).find(r => r.entity_id === k) || {}).key)
+    .filter(k => valid.has(k)).slice(0, MAX_SERIES);
   const slots = colorSlots[level] ||= {};
-  for (const id of Object.keys(slots)) if (!state.selected[level].includes(id)) delete slots[id];
-  for (const id of state.selected[level]) {
-    if (slots[id] == null) {
-      const used = new Set(Object.values(slots));
-      slots[id] = [...Array(MAX_SERIES).keys()].find(i => !used.has(i));
-    }
+  for (const k of Object.keys(slots)) if (!state.selected[level].includes(k)) delete slots[k];
+  for (const k of state.selected[level]) if (slots[k] == null) {
+    const used = new Set(Object.values(slots));
+    slots[k] = [...Array(MAX_SERIES).keys()].find(i => !used.has(i));
   }
   return state.selected[level];
 }
-const seriesColor = id => css(`--series-${(colorSlots[state.level][id] ?? 0) + 1}`);
-
-function toggleSelected(id) {
-  const sel = selectedIds();
-  const i = sel.indexOf(id);
-  if (i >= 0) sel.splice(i, 1);
-  else if (sel.length < MAX_SERIES) sel.push(id);
+const seriesColor = key => css(`--series-${(colorSlots[state.level][key] ?? 0) + 1}`);
+function toggleSelected(key) {
+  const sel = selectedIds(), i = sel.indexOf(key);
+  if (i >= 0) sel.splice(i, 1); else if (sel.length < MAX_SERIES) sel.push(key);
   render();
 }
 
@@ -413,7 +482,7 @@ function renderTable(container, columns, rows, opts = {}) {
   }) : rows;
 
   const table = el("table", { class: "data" });
-  const tr = el("tr");
+  const thead = el("thead"), tr = el("tr");
   for (const c of columns) {
     const th = el("th", { scope: "col", class: c.num ? "num" : "" }, c.label);
     if (c.title) th.title = c.title;
@@ -430,7 +499,6 @@ function renderTable(container, columns, rows, opts = {}) {
     } else th.style.cursor = "default";
     tr.append(th);
   }
-  const thead = el("thead");
   thead.append(tr);
   table.append(thead);
   const tbody = el("tbody");
@@ -447,10 +515,8 @@ function renderTable(container, columns, rows, opts = {}) {
   container.replaceChildren(table);
 }
 
-// ---------- Tiles ----------
 function renderTiles(tiles) {
-  const box = document.getElementById("tiles");
-  box.replaceChildren(...tiles.map(t => {
+  document.getElementById("tiles").replaceChildren(...tiles.map(t => {
     const d = el("div", { class: "tile" });
     d.append(el("div", { class: "label" }, t.label), el("div", { class: "value" }, t.value));
     if (t.sub) d.append(el("div", { class: "sub" }, t.sub));
@@ -459,7 +525,7 @@ function renderTiles(tiles) {
 }
 
 // ---------- Map view ----------
-let map, markerLayer, tileLayer, tileStyle;
+let map, markerLayer, outlineLayer, tileLayer, tileStyle, outlineKey;
 function mapConfig() {
   return state.mapMetric === "peak"
     ? { size: "peak_demand_gw_recent", pct: "peak_demand_growth_pct", abs: "peak_demand_growth_gw", prior: "peak_demand_gw_prior", unit: "GW", f: fmt.gw, df: fmt.dgw, noun: "Peak demand" }
@@ -467,9 +533,20 @@ function mapConfig() {
 }
 const binIndex = v => { let i = 0; while (i < BREAKS.length && v >= BREAKS[i]) i++; return i; };
 
+function mapStatus(r) {
+  const out = [];
+  for (const [w, label] of [["recent", "recent"], ["prior", "prior"]]) {
+    const n = r[`complete_months_${w}`] ?? 0;
+    if (n < 12) out.push({ s: 2, why: `Only ${n} of 12 months of data in the ${label} 12 months${r.retired ? ` (BA retired ${monthTxt(r.retired.slice(0, 7))})` : ""}` });
+    out.push(estStatus(r[`estimated_share_${w}`], `${label}-window`));
+  }
+  return worse(...out);
+}
+
 function ensureMap() {
   if (!map) {
     map = L.map("map", { scrollWheelZoom: false, zoomSnap: 0.25 }).setView([39.5, -97], 4);
+    map.createPane("outlines").style.zIndex = 350;
     markerLayer = L.layerGroup().addTo(map);
   }
   const style = css("--tiles");
@@ -480,10 +557,21 @@ function ensureMap() {
       maxZoom: 10,
     }).addTo(map);
     tileStyle = style;
+    outlineKey = null;
+  }
+  const want = LEVELS.find(l => l.key === state.level).outlines + css("--outline");
+  if (DATA.outlines && want !== outlineKey) {
+    if (outlineLayer) outlineLayer.remove();
+    const kind = LEVELS.find(l => l.key === state.level).outlines;
+    outlineLayer = L.geoJSON(DATA.outlines[kind], {
+      pane: "outlines", interactive: false,
+      style: { color: css("--outline"), weight: 1, opacity: 0.9, fill: false },
+    }).addTo(map);
+    outlineKey = want;
   }
 }
 
-function tooltipNode(r, c) {
+function tooltipNode(r, st) {
   const box = el("div");
   box.append(el("div", { class: "name" }, r.name), el("div", { class: "kind" }, `${TYPE_LABEL[r.entity_type] || r.entity_type} · ${r.entity_id}`));
   const t = el("table");
@@ -493,25 +581,30 @@ function tooltipNode(r, c) {
   add("Total load", `${fmt.twh(r.total_load_twh_recent)} TWh`);
   add("  change", `${fmt.dtwh(r.total_load_growth_twh)} TWh (${fmt.pct(r.total_load_growth_pct)})`);
   box.append(t);
+  if (st.s) box.append(el("div", { class: "flagnote" }, `${FLAG[st.s].icon} ${FLAG[st.s].label}: ${st.why}`));
   return box;
 }
 
 function renderMap() {
   const c = mapConfig();
-  const all = rowsFor(state.level).filter(r => r[c.size] != null && r[c.pct] != null);
-  const rw = DATA.meta.recent_window || [], pw = DATA.meta.prior_window || [];
-  const windowText = rw.length ? `${fmtDate(rw[0])} – ${fmtDate(rw[1])} vs ${fmtDate(pw[0])} – ${fmtDate(pw[1])}` : "";
+  const all = rowsFor(state.level).filter(r => r.entity_type !== "conus" && r[c.size] != null && r[c.pct] != null);
+  for (const r of all) r._st = mapStatus(r);
+  const flaggedN = all.filter(r => r._st.s).length;
+  const summary = state.excludeFlagged ? all.filter(r => !r._st.s) : all;
+  const rw = META.recent_window || [], pw = META.prior_window || [];
+  const windowText = rw.length ? `${monthTxt(rw[0])} – ${monthTxt(rw[1])} vs ${monthTxt(pw[0])} – ${monthTxt(pw[1])}` : "";
 
-  const growing = all.filter(r => r[c.pct] > 0).length;
-  const totalRecent = all.reduce((s, r) => s + r[c.size], 0);
-  const both = all.filter(r => r[c.prior] != null);
+  const growing = summary.filter(r => r[c.pct] > 0).length;
+  const both = summary.filter(r => r[c.prior] != null);
   const totalChange = both.reduce((s, r) => s + r[c.size], 0) / both.reduce((s, r) => s + r[c.prior], 0) * 100 - 100;
+  const us = rowsFor(state.level).find(r => r.entity_type === "conus");
   renderTiles([
-    { label: "Areas", value: String(all.length), sub: LEVELS.find(l => l.key === state.level).label },
-    { label: state.mapMetric === "peak" ? "Sum of area peaks" : "Total load", value: `${c.f(totalRecent)} ${c.unit}`, sub: "most recent 12 months" },
-    { label: "Change in total", value: fmt.pct(totalChange), sub: "vs prior 12 months" },
-    { label: "Median area change", value: fmt.pct(median(all.map(r => r[c.pct]))) },
-    { label: "Growing / declining", value: `${growing} / ${all.length - growing}` },
+    ...(us ? [{ label: "Lower 48 change", value: fmt.pct(us[c.pct]), sub: `${c.noun.toLowerCase()}, ${c.f(us[c.size])} ${c.unit}` }] : []),
+    { label: "Areas summarized", value: `${summary.length}`, sub: flaggedN ? `${flaggedN} flagged ${state.excludeFlagged ? "and left out" : "and included"}` : "none flagged" },
+    { label: state.mapMetric === "peak" ? "Change in sum of area peaks" : "Change in their total", value: fmt.pct(totalChange),
+      sub: state.mapMetric === "peak" ? "areas peak at different times" : "vs prior 12 months" },
+    { label: "Median area change", value: fmt.pct(median(summary.map(r => r[c.pct]))) },
+    { label: "Growing / declining", value: `${growing} / ${summary.length - growing}` },
   ]);
 
   document.getElementById("map-title").textContent = `${c.noun}: change over the last 12 months`;
@@ -526,13 +619,15 @@ function renderMap() {
   for (const r of [...all].sort((a, b) => b[c.size] - a[c.size])) {
     if (r.latitude == null || r.longitude == null) continue;
     const radius = minR + (maxR - minR) * Math.sqrt(Math.min(r[c.size] / max, 1));
-    L.circleMarker([r.latitude, r.longitude], {
-      radius, color: surface, weight: 2, fillColor: css(BIN_VARS[binIndex(r[c.pct])]), fillOpacity: 0.9,
-    }).bindTooltip(tooltipNode(r, c), { className: "tt", sticky: true, direction: "top", offset: [0, -8] })
+    const color = css(BIN_VARS[binIndex(r[c.pct])]);
+    const style = r._st.s
+      ? { radius, color, weight: 2.5, fill: true, fillColor: surface, fillOpacity: 0.35, dashArray: r._st.s === 2 ? "3 3" : null }
+      : { radius, color: surface, weight: 2, fillColor: color, fillOpacity: 0.9 };
+    L.circleMarker([r.latitude, r.longitude], style)
+      .bindTooltip(tooltipNode(r, r._st), { className: "tt", sticky: true, direction: "top", offset: [0, -8] })
       .addTo(markerLayer);
   }
 
-  // Legend: binned diverging scale with a neutral midpoint
   const legend = document.getElementById("map-legend");
   const bins = el("div", { class: "bins" });
   const labels = ["< −10%", "−10 to −5", "−5 to −2", "±2%", "2 to 5", "5 to 10", "> 10%"];
@@ -542,8 +637,11 @@ function renderMap() {
     b.append(sw, el("span", {}, labels[i]));
     bins.append(b);
   });
-  legend.replaceChildren(el("span", {}, "Change:"), bins, el("span", {}, "Red = decline, blue = growth"));
+  const hollow = el("span"); hollow.append(el("span", { class: "hollow" }), document.createTextNode("Hollow = flagged data (hover for reason)"));
+  const outl = el("span"); outl.append(el("span", { class: "outline-key" }), document.createTextNode(`Approximate outlines (EIA-861 ${META.eia861_year || ""})`));
+  legend.replaceChildren(el("span", {}, "Change:"), bins, el("span", {}, "Red = decline, blue = growth"), hollow, outl);
 
+  const dataCol = { key: "flag", label: "Data", value: r => r._st.s || null, render: (td, r) => { const f = flagNode(r._st); if (f) td.append(f); } };
   const nameCol = { key: "name", label: "Area", value: r => r.name, cls: "name" };
   const cols = [
     nameCol,
@@ -553,7 +651,7 @@ function renderMap() {
   ];
   const topBox = document.getElementById("top-table"), botBox = document.getElementById("bottom-table");
   topBox._sort = { key: "pct", dir: "desc" }; botBox._sort = { key: "pct", dir: "asc" };
-  const up = all.filter(r => r[c.pct] > 0), down = all.filter(r => r[c.pct] < 0);
+  const up = summary.filter(r => r[c.pct] > 0), down = summary.filter(r => r[c.pct] < 0);
   if (up.length) renderTable(topBox, cols, up, { sortKey: "pct", sortDir: "desc", limit: 10 });
   else topBox.replaceChildren(el("div", { class: "empty" }, "No areas grew"));
   if (down.length) renderTable(botBox, cols, down, { sortKey: "pct", sortDir: "asc", limit: 10 });
@@ -562,6 +660,7 @@ function renderMap() {
     { key: "id", label: "ID", value: r => r.entity_id },
     nameCol,
     { key: "type", label: "Type", value: r => TYPE_LABEL[r.entity_type] || r.entity_type, cls: "muted" },
+    dataCol,
     { key: "prior", label: `Prior (${c.unit})`, num: true, value: r => r[c.prior], format: c.f },
     ...cols.slice(1),
   ], all, { sortKey: "pct", sortDir: "desc" });
@@ -570,51 +669,68 @@ function renderMap() {
 // ---------- Trends view ----------
 function renderTrends() {
   const level = state.level;
-  const rows = rowsFor(level).filter(hasBaseline);
+  const rows = rowsFor(level);
   const sel = selectedIds();
   const ps = periods(state.gran, state.chartMetric);
   const f = metricFmt(state.chartMetric);
-  const latest = ps[ps.length - 1];
   const isGrowth = state.chartMetric !== "avg";
   const unit = state.chartMetric === "growth_pct" ? "%" : "GW";
   const periodWord = state.gran === "quarterly" ? "quarter" : "year";
+  const B = baselineYear();
+  const latest = ps[ps.length - 1];
 
-  // Tiles describe every area at this level, so they don't depend on the selection
-  const latestVals = rows.map(latest.get).filter(v => v != null);
+  // Baseline control
+  const bSel = document.getElementById("baseline"), bFixed = document.getElementById("baseline-fixed");
+  bSel.hidden = !longBaselineAllowed(); bFixed.hidden = longBaselineAllowed();
+  bFixed.textContent = `${yearLabel(BL.fixed_year)} (fixed at this level) ⓘ`;
+  document.getElementById("baseline-control").style.opacity = isGrowth ? 1 : 0.5;
+
+  // Tiles
+  const cells = rows.filter(r => r.entity_type !== "conus").map(r => ({ r, c: latest ? latest.cell(r) : { v: null, st: { s: 0 } } })).filter(x => x.c.v != null);
+  const flaggedN = cells.filter(x => x.c.st.s).length;
+  const use = state.excludeFlagged ? cells.filter(x => !x.c.st.s) : cells;
+  const us = rows.find(r => r.entity_type === "conus");
+  const usCell = us && latest ? latest.cell(us) : null;
+  const vals = use.map(x => x.c.v);
+  const tiles = [];
+  if (usCell && usCell.v != null) tiles.push({ label: `Lower 48, ${latest.label}`, value: f(usCell.v), sub: isGrowth ? `vs ${latest.title.split(" vs ")[1]}` : "average demand" });
   if (isGrowth) {
-    const growing = latestVals.filter(v => v > 0).length;
-    renderTiles([
-      { label: "Latest " + periodWord, value: latest.label, sub: latest.title ? "vs " + latest.title.split(" vs ")[1] : "" },
-      { label: "Median area growth", value: f(median(latestVals)), sub: `${latest.title}` },
-      { label: "Growing / declining", value: `${growing} / ${latestVals.length - growing}`, sub: `areas, ${latest.label}` },
-      { label: "Areas", value: String(rows.length), sub: LEVELS.find(l => l.key === level).label },
-    ]);
+    const growing = vals.filter(v => v > 0).length;
+    tiles.push(
+      { label: "Median area growth", value: f(median(vals)), sub: latest ? latest.title : "" },
+      { label: "Growing / declining", value: `${growing} / ${vals.length - growing}`, sub: `areas, ${latest ? latest.label : ""}` },
+    );
   } else {
-    renderTiles([
-      { label: "Latest " + periodWord, value: latest.label },
-      { label: "Total average demand", value: `${fmt.gw(latestVals.reduce((a, b) => a + b, 0))} GW`, sub: `all areas, ${latest.label}` },
-      { label: "Areas", value: String(rows.length), sub: LEVELS.find(l => l.key === level).label },
-    ]);
+    tiles.push({ label: "Latest " + periodWord, value: latest ? latest.label : "—" });
   }
+  tiles.push({ label: "Areas summarized", value: String(use.length), sub: flaggedN ? `${flaggedN} flagged ${state.excludeFlagged ? "and left out" : "and included"}` : "none flagged" });
+  renderTiles(tiles);
 
   const titles = {
     avg: `Average hourly demand by ${periodWord} (GW)`,
-    growth_gw: `Change in average demand vs baseline, by ${periodWord} (GW)`,
-    growth_pct: `Change in average demand vs baseline, by ${periodWord} (%)`,
+    growth_gw: `Change in average demand vs ${yearLabel(B)}, by ${periodWord} (GW)`,
+    growth_pct: `Change in average demand vs ${yearLabel(B)}, by ${periodWord} (%)`,
   };
   document.getElementById("chart-title").textContent = titles[state.chartMetric];
-  document.getElementById("chart-note").textContent = isGrowth
-    ? `Each ${periodWord} is compared with the same ${state.gran === "quarterly" ? "quarter of the " : ""}baseline year, April 2022 – March 2023.`
-    : `Mean of hourly demand over each ${periodWord}. Years run April – March.`;
+  document.getElementById("chart-note").textContent = (isGrowth
+    ? `Each ${periodWord} is compared with the same ${state.gran === "quarterly" ? "quarter of the " : ""}baseline year, April ${B} – March ${B + 1}.`
+    : `Mean of hourly demand over each ${periodWord}. Years run April – March.`)
+    + (longBaselineAllowed() || !isGrowth ? "" : " Balancing authorities and subregions use a fixed recent baseline because their boundaries change over time; choose EIA regions for longer baselines.")
+    + " Hollow points are flagged values (hover for the reason); a dashed line means the latest value is flagged.";
 
   // Chips
-  const byId = Object.fromEntries(rows.map(r => [r.entity_id, r]));
-  document.getElementById("chips").replaceChildren(...sel.map(id => {
+  const byKey = Object.fromEntries(rows.map(r => [r.key, r]));
+  // A series is flagged when its latest value is; earlier flagged values show as hollow points
+  const seriesFlag = key => latest ? latest.cell(byKey[key]).st : { s: 0 };
+  document.getElementById("chips").replaceChildren(...sel.map(key => {
+    const r = byKey[key], st = seriesFlag(key);
     const chip = el("span", { class: "chip" });
-    const key = el("span", { class: "key" }); key.style.background = seriesColor(id);
-    const x = el("button", { type: "button", "aria-label": `Remove ${byId[id].name}` }, "×");
-    x.addEventListener("click", () => toggleSelected(id));
-    chip.append(key, el("span", {}, byId[id].name), x);
+    const k = el("span", { class: "key" + (st.s ? " dashed" : "") }); k.style.borderTopColor = seriesColor(key);
+    const x = el("button", { type: "button", "aria-label": `Remove ${r.name}` }, "×");
+    x.addEventListener("click", () => toggleSelected(key));
+    chip.append(k, el("span", {}, r.name));
+    const fl = flagNode(st); if (fl) chip.append(fl);
+    chip.append(x);
     return chip;
   }));
   document.getElementById("pick-hint").textContent = sel.length >= MAX_SERIES
@@ -622,20 +738,27 @@ function renderTrends() {
 
   // Chart
   const chartBox = document.getElementById("chart");
-  if (!sel.length) {
+  if (!sel.length || !ps.length) {
     Plotly.purge(chartBox);
-    chartBox.replaceChildren(el("div", { class: "empty" }, "Add one or more areas above to chart them."));
+    chartBox.replaceChildren(el("div", { class: "empty" }, ps.length ? "Add one or more areas above to chart them." : "No periods after this baseline yet."));
   } else {
     if (chartBox.querySelector(".empty")) chartBox.replaceChildren();
     const surface = css("--surface");
-    const traces = sel.map(id => {
-      const r = byId[id];
+    const numFmt = state.chartMetric === "growth_pct" ? "+.1f" : state.chartMetric === "growth_gw" ? "+.2f" : ".1f";
+    const traces = sel.map(key => {
+      const r = byKey[key], col = seriesColor(key);
+      const pts = ps.map(p => p.cell(r));
+      const anyFlag = seriesFlag(key).s > 0;
       return {
         type: "scatter", mode: "lines+markers", name: r.name,
-        x: ps.map(p => p.label), y: ps.map(p => p.get(r)),
-        line: { color: seriesColor(id), width: 2 },
-        marker: { color: seriesColor(id), size: 8, line: { color: surface, width: 2 } },
-        hovertemplate: `%{y:${state.chartMetric === "growth_pct" ? "+.1f" : state.chartMetric === "growth_gw" ? "+.2f" : ".1f"}}${unit === "%" ? "%" : " GW"}<extra>${r.name.replace(/[<>&]/g, "")}</extra>`,
+        x: ps.map(p => p.label), y: pts.map(p => p.v),
+        customdata: pts.map(p => p.st.s ? `<br>${FLAG[p.st.s].icon} ${FLAG[p.st.s].label}: ${p.st.why}` : ""),
+        line: { color: col, width: 2, dash: anyFlag ? "dash" : "solid" },
+        marker: {
+          color: pts.map(p => p.st.s ? surface : col), size: 8,
+          line: { color: pts.map(p => p.st.s ? col : surface), width: 2 },
+        },
+        hovertemplate: `%{y:${numFmt}}${unit === "%" ? "%" : " GW"}%{customdata}<extra>${r.name.replace(/[<>&]/g, "")}</extra>`,
       };
     });
     const text2 = css("--text-secondary"), grid = css("--grid"), axis = css("--axis");
@@ -645,7 +768,7 @@ function renderTrends() {
       font: { family: 'system-ui, -apple-system, "Segoe UI", sans-serif', color: text2, size: 12 },
       hovermode: "x unified",
       hoverlabel: { bgcolor: surface, bordercolor: grid, font: { color: css("--text-primary") } },
-      xaxis: { type: "category", showgrid: false, linecolor: axis, tickcolor: axis, ticks: "outside", fixedrange: true },
+      xaxis: { type: "category", showgrid: false, linecolor: axis, tickcolor: axis, ticks: "outside", fixedrange: true, nticks: 16 },
       yaxis: {
         gridcolor: grid, zeroline: isGrowth, zerolinecolor: axis, zerolinewidth: 1, fixedrange: true,
         ticksuffix: unit === "%" ? "%" : "", title: { text: unit === "%" ? "" : "GW", standoff: 8 },
@@ -655,23 +778,32 @@ function renderTrends() {
     }, { displayModeBar: false, responsive: true });
   }
 
-  // Table: every area at this level, one column per period
+  // Table
   const selSet = new Set(sel);
+  const latestSt = r => latest ? latest.cell(r).st : { s: 0 };
   renderTable(document.getElementById("trend-table"), [
     { key: "pick", label: "Chart", sortable: false, render: (td, r) => {
       const cb = el("input", { type: "checkbox", "aria-label": `Show ${r.name} on chart` });
-      cb.checked = selSet.has(r.entity_id);
+      cb.checked = selSet.has(r.key);
       cb.disabled = !cb.checked && sel.length >= MAX_SERIES;
-      cb.addEventListener("change", () => toggleSelected(r.entity_id));
+      cb.addEventListener("change", () => toggleSelected(r.key));
       td.append(cb);
-      if (cb.checked) { const s = el("span", { class: "swatch" }); s.style.background = seriesColor(r.entity_id); td.append(s); }
+      if (cb.checked) { const s = el("span", { class: "swatch" }); s.style.borderTopColor = seriesColor(r.key); td.append(s); }
     } },
     { key: "id", label: "ID", value: r => r.entity_id },
     { key: "name", label: "Area", value: r => r.name, cls: "name" },
     { key: "type", label: "Type", value: r => TYPE_LABEL[r.entity_type] || r.entity_type, cls: "muted" },
-    ...(level === "least_aggregated" ? [{ key: "parent", label: "Parent BA", value: r => r.parent, cls: "muted" }] : []),
-    ...[...ps].reverse().map(p => ({ key: "p:" + p.label, label: p.label, title: p.title, num: true, value: p.get, format: f })),
-  ], rows, { sortKey: "p:" + latest.label, sortDir: "desc" });
+    ...(level === "least_aggregated" ? [{ key: "parent", label: "Parent BA", value: r => r.parent_ba || "", cls: "muted" }] : []),
+    { key: "flag", label: "Data", value: r => latestSt(r).s || null, render: (td, r) => { const fl = flagNode(latestSt(r)); if (fl) td.append(fl); } },
+    ...[...ps].reverse().map(p => ({
+      key: "p:" + p.label, label: p.label, title: p.title, num: true, value: r => p.cell(r).v,
+      render: (td, r) => {
+        const c = p.cell(r);
+        td.textContent = f(c.v);
+        if (c.st.s && c.v != null) { td.classList.add("flagged", "f" + c.st.s); td.title = `${FLAG[c.st.s].label}: ${c.st.why}`; }
+      },
+    })),
+  ], rows, { sortKey: latest ? "p:" + latest.label : "name", sortDir: "desc" });
 }
 
 // Picker
@@ -679,13 +811,13 @@ const search = document.getElementById("geo-search"), results = document.getElem
 function renderResults() {
   const q = search.value.trim().toLowerCase();
   const sel = new Set(selectedIds());
-  const matches = rowsFor(state.level).filter(hasBaseline)
-    .filter(r => !sel.has(r.entity_id) && (!q || r.name.toLowerCase().includes(q) || r.entity_id.toLowerCase().includes(q)))
+  const matches = rowsFor(state.level)
+    .filter(r => !sel.has(r.key) && (!q || r.name.toLowerCase().includes(q) || r.entity_id.toLowerCase().includes(q)))
     .sort((a, b) => a.name.localeCompare(b.name)).slice(0, 60);
   results.replaceChildren(...matches.map(r => {
     const b = el("button", { type: "button", role: "option" });
     b.append(el("span", {}, r.name), el("span", { class: "id" }, r.entity_id));
-    b.addEventListener("click", () => { toggleSelected(r.entity_id); search.value = ""; results.hidden = true; search.focus(); });
+    b.addEventListener("click", () => { toggleSelected(r.key); search.value = ""; results.hidden = true; search.focus(); });
     return b;
   }));
   if (!matches.length) results.append(el("div", { class: "hint", style: "padding:6px 8px" }, "No matching areas"));
@@ -694,7 +826,7 @@ function renderResults() {
 search.addEventListener("input", renderResults);
 search.addEventListener("focus", renderResults);
 search.addEventListener("keydown", e => {
-  if (e.key === "Escape") { results.hidden = true; }
+  if (e.key === "Escape") results.hidden = true;
   if (e.key === "ArrowDown") { e.preventDefault(); results.querySelector("button")?.focus(); }
 });
 results.addEventListener("keydown", e => {
@@ -709,25 +841,39 @@ document.addEventListener("click", e => { if (!e.target.closest(".picker")) resu
 const levelSelect = document.getElementById("level");
 for (const l of LEVELS) levelSelect.append(el("option", { value: l.key }, l.label));
 levelSelect.addEventListener("change", () => { state.level = levelSelect.value; render(); });
+const baselineSelect = document.getElementById("baseline");
+for (const y of baselineChoices) {
+  // How many regions this baseline year flags (estimated share in any baseline quarter)
+  const Y = YEARS.find(Z => Z.y === y);
+  const n = rowsFor(LONG_BASELINE_LEVEL).filter(r => Y.quarters.some(q => estStatus(qv(r, q).est, q).s)).length;
+  const notes = [y === 2020 ? "COVID year" : "", n ? `${n} region${n > 1 ? "s" : ""} flagged` : ""].filter(Boolean);
+  baselineSelect.append(el("option", { value: String(y) }, `${yearLabel(y)}${notes.length ? ` (${notes.join(", ")})` : ""}`));
+}
+baselineSelect.addEventListener("change", () => { state.baseline = +baselineSelect.value; render(); });
+const excl = document.getElementById("exclude-flagged");
+excl.addEventListener("change", () => { state.excludeFlagged = excl.checked; render(); });
 document.querySelectorAll(".seg").forEach(seg => seg.addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
   state[seg.dataset.key] = b.dataset.value; render();
 }));
+document.getElementById("th-caution").textContent = pctTxt(TH.estimated_caution);
+document.getElementById("th-unreliable").textContent = pctTxt(TH.estimated_unreliable);
 
 function render() {
   document.querySelectorAll(".seg").forEach(seg => seg.querySelectorAll("button")
     .forEach(b => b.setAttribute("aria-pressed", String(b.dataset.value === state[seg.dataset.key]))));
   levelSelect.value = state.level;
+  baselineSelect.value = String(state.baseline);
+  excl.checked = state.excludeFlagged;
   document.querySelectorAll("[data-view]").forEach(n => n.hidden = n.dataset.view !== state.view);
   if (state.view === "map") { renderMap(); map.invalidateSize(); } else renderTrends();
   writeHash();
 }
 
-const m = DATA.meta || {};
 document.getElementById("meta").textContent = [
-  m.latest_observation_utc ? `Data through ${fmtDate(m.latest_observation_utc.slice(0, 10))}` : "",
-  m.pudl_release ? (m.pudl_release === "local files" ? `PUDL data files updated ${m.pudl_updated}` : `PUDL ${m.pudl_release} release, updated ${m.pudl_updated}`) : "",
-  m.processed ? `processed ${m.processed}` : "",
+  META.last_complete_month ? `Data through ${monthTxt(META.last_complete_month)}` : "",
+  META.pudl_release ? (META.pudl_release === "local files" ? `PUDL data files updated ${META.pudl_updated}` : `PUDL ${META.pudl_release} release, updated ${META.pudl_updated}`) : "",
+  META.processed ? `processed ${META.processed}` : "",
 ].filter(Boolean).join(" · ");
 
 readHash();
