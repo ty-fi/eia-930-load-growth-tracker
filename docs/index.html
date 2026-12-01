@@ -388,22 +388,23 @@ function baselineQuarter(q, B) {
   return n === "Q1" ? `${B + 1}Q1` : `${B}${n}`;
 }
 
-// Columns for the trends view: label, value getter, status getter
-function periods(gran, metric) {
+// Columns for the trends view: label, value getter, status getter.
+// withBaseline also returns the baseline period itself (0 change), so growth charts start from zero.
+function periods(gran, metric, withBaseline = false) {
   const B = baselineYear();
   const growth = (v, b) => (v == null || b == null) ? null : metric === "growth_pct" ? (v - b) / b * 100 : v - b;
   if (gran === "quarterly") {
     if (metric === "avg") return QUARTERS.map(q => ({ label: q, cell: r => measured(qd(r, q), q) }));
-    return QUARTERS.filter(q => q > `${B + 1}Q1`).map(q => {
+    return QUARTERS.filter(q => withBaseline ? q >= `${B}Q2` : q > `${B + 1}Q1`).map(q => {
       const bq = baselineQuarter(q, B);
-      return { label: q, title: `${q} vs ${bq}`, cell: r => {
+      return { label: q, title: q === bq ? `${q} (baseline)` : `${q} vs ${bq}`, cell: r => {
         const a = measured(qd(r, q), q), b = measured(qd(r, bq), `${bq} (baseline)`);
         return { v: growth(a.v, b.v), st: worse(a.st, b.st), ph: a.ph };
       } };
     });
   }
   if (metric === "avg") return YEARS.map(Y => ({ label: Y.label, cell: r => measured(yd(r, Y.y), Y.label) }));
-  return YEARS.filter(Y => Y.y > B).map(Y => ({ label: Y.label, title: `${Y.label} vs ${yearLabel(B)}`, cell: r => {
+  return YEARS.filter(Y => withBaseline ? Y.y >= B : Y.y > B).map(Y => ({ label: Y.label, title: Y.y === B ? `${Y.label} (baseline)` : `${Y.label} vs ${yearLabel(B)}`, cell: r => {
     const a = measured(yd(r, Y.y), Y.label), b = measured(yd(r, B), `${yearLabel(B)} (baseline)`);
     return { v: growth(a.v, b.v), st: worse(a.st, b.st), ph: a.ph };
   } }));
@@ -770,6 +771,8 @@ function renderTrends() {
 
   // Chart
   const chartBox = document.getElementById("chart");
+  // The chart and table start at the baseline period (0 change) so every line begins from zero
+  const cps = isGrowth ? periods(state.gran, state.chartMetric, true) : ps;
   if (!sel.length || !ps.length) {
     Plotly.purge(chartBox);
     chartBox.replaceChildren(el("div", { class: "empty" }, ps.length ? "Add one or more areas above to chart them." : "No periods after this baseline yet."));
@@ -779,11 +782,11 @@ function renderTrends() {
     const numFmt = state.chartMetric === "growth_pct" ? "+.1f" : state.chartMetric === "growth_gw" ? "+.2f" : ".1f";
     const traces = sel.map(key => {
       const r = byKey[key], col = seriesColor(key);
-      const pts = ps.map(p => p.cell(r));
+      const pts = cps.map(p => p.cell(r));
       const anyFlag = seriesFlag(key).s > 0;
       return {
         type: "scatter", mode: "lines+markers", name: r.name,
-        x: ps.map(p => p.label), y: pts.map(p => p.v),
+        x: cps.map(p => p.label), y: pts.map(p => p.v),
         customdata: pts.map(p => (p.ph ? `  (peak ${whenTxt(p.ph)})` : "") + (p.st.s ? `<br>${FLAG[p.st.s].icon} ${FLAG[p.st.s].label}: ${p.st.why}` : "")),
         line: { color: col, width: 2, dash: anyFlag ? "dash" : "solid" },
         marker: {
@@ -827,7 +830,7 @@ function renderTrends() {
     { key: "type", label: "Type", value: r => TYPE_LABEL[r.entity_type] || r.entity_type, cls: "muted" },
     ...(level === "least_aggregated" ? [{ key: "parent", label: "Parent BA", value: r => r.parent_ba || "", cls: "muted" }] : []),
     { key: "flag", label: "Data", value: r => latestSt(r).s || null, render: (td, r) => { const fl = flagNode(latestSt(r)); if (fl) td.append(fl); } },
-    ...[...ps].reverse().map(p => ({
+    ...[...cps].reverse().map(p => ({
       key: "p:" + p.label, label: p.label, title: p.title, num: true, value: r => p.cell(r).v,
       render: (td, r) => {
         const c = p.cell(r);
