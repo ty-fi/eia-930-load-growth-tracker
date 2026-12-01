@@ -6,7 +6,7 @@ A static dashboard that tracks electricity demand growth across U.S. EIA regions
 
 It has two views:
 
-- **Growth over time:** **average hourly demand** (GW) by quarter or by April–March year, back to 2015, and growth against a baseline year. It has a line chart for up to 8 chosen areas, plus a sortable table of every area.
+- **Growth over time:** **average hourly demand** or **peak hourly demand** (GW) by quarter or by April–March year, back to 2015, and growth against a baseline year. It has a line chart for up to 8 chosen areas, plus a sortable table of every area.
 - **Map:** rolling 12‑month **peak demand** (GW) and **total load** (TWh), comparing the most recent 12 complete months with the 12 before. Bubble size is the current value and color is % change (blue = growth, red = decline). Approximate BA or region outlines are drawn underneath.
 
 Each view can be shown at three geography levels:
@@ -48,7 +48,7 @@ design-notes/          Reasoning behind design decisions, one dated note per top
 requirements.txt       Python dependencies
 inputs/
   growth_metrics.csv           One row per geography per level: rolling 12-month metrics, coverage (committed)
-  quarterly_metrics.csv        Quarterly average demand and estimated share, all areas (committed)
+  quarterly_metrics.csv        Quarterly average and peak demand, peak hour, estimated shares, all areas (committed)
   boundaries.json              Simplified BA and region outlines with label points (committed)
   metadata.json                Data dates, thresholds and baseline rules shown on the page (committed)
   ba_centroids.csv             Fallback map positions for BAs without an outline (hand-curated)
@@ -109,23 +109,31 @@ python build_site.py                      # just rebuild the page (no geometry l
 
 - **Complete months:** a month counts only if it has at least 672 hours (28 days) of data. See [inputs/month_filter_notes.md](inputs/month_filter_notes.md). Months are calendar months in UTC.
 - **Quarters** are calendar quarters, and a quarter needs all three months complete. **Years** run April–March, and a year needs all four quarters.
+- **Average vs peak:** average demand is the mean of hourly demand over the period. Peak demand is the single highest hour in it. A year's peak is the highest of its four quarterly peaks.
 - **Growth vs baseline:** each quarter is compared with the same quarter of the baseline year, and each year with the baseline year.
 - **Rolling 12 months:** the 12 most recent complete months vs the 12 before, measuring the hourly peak and total MWh.
 - **Data-quality status:** each value is OK, Caution or Unreliable.
   - **Caution:** more than 10% of the demand in the period, or in its baseline, was estimated by PUDL.
   - **Unreliable:** more than 50% estimated, or a 12-month window has fewer than 12 complete months.
+  - Peak values also apply the same 10% / 50% thresholds to the peak hour itself.
   - For regions and the Lower 48, the estimated share is load-weighted across member BAs.
   - The thresholds are set in one config block at the top of `process_data.py`.
 - **Generation-only BAs** (they run power plants but serve no customers) are excluded, using PUDL's flag.
 
 ## Refreshing the data and deploying
 
-GitHub Pages serves `docs/` from the `main` branch. The raw source files stay local and gitignored. To refresh:
+The data refresh is automated with two GitHub Actions workflows:
 
-1. `python process_data.py`
-2. Commit `inputs/*.csv`, `inputs/*.json` and `docs/index.html`, and push. Pages republishes within a minute or two.
+| Workflow | When it runs | What it does |
+|---|---|---|
+| [Monthly data refresh](.github/workflows/refresh-data.yml) | 09:17 UTC on the 8th of each month, or by hand from the Actions tab | Runs `process_data.py` against **PUDL nightly**. If the data or outlines changed, it commits the outputs to `main` and redeploys the site. If not, it commits nothing. |
+| [Deploy site](.github/workflows/deploy-pages.yml) | Any push to `main` that changes `docs/`, by hand, or called by the refresh | Publishes `docs/` to GitHub Pages |
 
-There are no hardcoded dates to edit. The rolling window, quarters, years and baseline options all follow the data.
+To run a refresh now: **Actions → Monthly data refresh → Run workflow**, choosing `nightly` or `stable`. GitHub emails the repository owner if a scheduled run fails. A failed run changes nothing on the site.
+
+To refresh by hand instead, run `python process_data.py`, then commit `inputs/*.csv`, `inputs/*.json` and `docs/` and push. The Deploy site workflow publishes it.
+
+There are no hardcoded dates to edit. The rolling window, quarters, years and baseline options all follow the data. The raw source files stay local (or on the Actions runner) and are gitignored.
 
 The page loads Plotly (jsDelivr), Leaflet (cdnjs) and Esri gray base-map tiles from the web, so viewers need an internet connection.
 

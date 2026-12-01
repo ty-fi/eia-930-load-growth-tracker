@@ -1,0 +1,67 @@
+# Monthly data refresh: fetch the latest PUDL data, rebuild the metrics,
+# outlines and dashboard, commit any changes to main, then redeploy the site.
+# Nothing is committed when the underlying data hasn't changed.
+name: Monthly data refresh
+
+on:
+  schedule:
+    - cron: "17 9 8 * *"   # 09:17 UTC on the 8th of each month
+  workflow_dispatch:
+    inputs:
+      release:
+        description: PUDL release to use
+        type: choice
+        options: [nightly, stable]
+        default: nightly
+
+concurrency:
+  group: refresh-data
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    outputs:
+      changed: ${{ steps.commit.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run pipeline
+        run: python process_data.py --release "${{ inputs.release || 'nightly' }}"
+
+      - name: Commit if the data changed
+        id: commit
+        run: |
+          # metadata.json and the page always change (they carry the run date),
+          # so only commit when the data or outlines themselves changed.
+          if git diff --quiet -- inputs/growth_metrics.csv inputs/quarterly_metrics.csv inputs/boundaries.json; then
+            echo "No data changes; nothing to commit."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add inputs/*.csv inputs/*.json docs/
+          git commit -m "Data refresh: EIA 930 through $(jq -r .last_complete_month inputs/metadata.json) (PUDL ${{ inputs.release || 'nightly' }})"
+          git push
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: refresh
+    if: needs.refresh.outputs.changed == 'true'
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/deploy-pages.yml

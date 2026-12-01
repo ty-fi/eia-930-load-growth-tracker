@@ -229,11 +229,17 @@ footer ul { padding-left: 18px; margin: 4px 0 12px; }
         <button type="button" data-value="yearly">Yearly</button>
       </div>
     </div>
-    <div class="control" data-view="trends"><span>Metric</span>
+    <div class="control" data-view="trends"><span>Measure</span>
+      <div class="seg" data-key="measure">
+        <button type="button" data-value="avg" title="Mean of hourly demand over the period">Average demand</button>
+        <button type="button" data-value="peak" title="Highest single hour of demand in the period">Peak demand</button>
+      </div>
+    </div>
+    <div class="control" data-view="trends"><span>Show</span>
       <div class="seg" data-key="chartMetric">
         <button type="button" data-value="growth_pct">Growth vs baseline (%)</button>
         <button type="button" data-value="growth_gw">Growth vs baseline (GW)</button>
-        <button type="button" data-value="avg">Average demand (GW)</button>
+        <button type="button" data-value="avg">Level (GW)</button>
       </div>
     </div>
     <div class="control" data-view="trends" id="baseline-control"><span>Baseline year</span>
@@ -284,8 +290,8 @@ footer ul { padding-left: 18px; margin: 4px 0 12px; }
     <h2>Method</h2>
     <ul>
       <li><b>Map:</b> peak hourly demand and total load over the most recent 12 complete months, compared with the 12 months before. Outlines are approximate, built from the counties each balancing authority serves (EIA-861).</li>
-      <li><b>Growth over time:</b> average hourly demand per calendar quarter, compared with the same quarter of a baseline year (April – March). Long baselines are offered for EIA regions and the Lower 48 only, because utilities move between balancing authorities over time and those moves largely cancel out within a region. Balancing authorities and subregions use a fixed April 2022 – March 2023 baseline.</li>
-      <li><b>Data quality:</b> values are flagged <span class="flag"><span class="icon">⚠</span>Caution</span> when more than <span id="th-caution"></span> of demand in the period or its baseline was estimated by PUDL rather than reported, and <span class="flag"><span class="icon">⊘</span>Unreliable</span> above <span id="th-unreliable"></span> or when a 12-month window is missing months. Months with fewer than 28 days of hourly data are excluded.</li>
+      <li><b>Growth over time:</b> average hourly demand, or peak hourly demand (the single highest hour), per calendar quarter, compared with the same quarter of a baseline year (April – March). A year's peak is the highest of its four quarterly peaks. Long baselines are offered for EIA regions and the Lower 48 only, because utilities move between balancing authorities over time and those moves largely cancel out within a region. Balancing authorities and subregions use a fixed April 2022 – March 2023 baseline.</li>
+      <li><b>Data quality:</b> values are flagged <span class="flag"><span class="icon">⚠</span>Caution</span> when more than <span id="th-caution"></span> of demand in the period or its baseline was estimated by PUDL rather than reported, and <span class="flag"><span class="icon">⊘</span>Unreliable</span> above <span id="th-unreliable"></span> or when a 12-month window is missing months. Peak values use the same thresholds for the peak hour itself as well. Months with fewer than 28 days of hourly data are excluded.</li>
       <li>Generation-only balancing authorities (which serve no customers) are excluded. Demand uses PUDL's imputed values, falling back to EIA-reported values.</li>
     </ul>
     <p>Source code, data and design notes: <a href="https://github.com/ty-fi/eia-930-load-growth-tracker">github.com/ty-fi/eia-930-load-growth-tracker</a> · <a href="https://github.com/ty-fi/eia-930-load-growth-tracker/blob/main/design-notes/2026-12-01-history-baselines-and-boundaries.md">why it works this way</a> · <a href="https://github.com/ty-fi/eia-930-load-growth-tracker/blob/main/inputs/growth_metrics.csv">download CSV</a></p>
@@ -331,20 +337,38 @@ for (const q of QUARTERS) if (q.endsWith("Q2")) {
 const yearLabel = y => `${y}–${String(y + 1).slice(2)}`;
 const baselineChoices = YEARS.filter(Y => Y.y >= BL.long_first_year && Y.y < YEARS[YEARS.length - 1].y).map(Y => Y.y);
 
-// Value + estimated share for one quarter or one year
-function qv(r, q) {
-  const i = QI[q];
-  return i == null ? { v: null, est: null } : { v: r.s.avg[i] ?? null, est: r.s.est[i] ?? null };
+// One quarter's values: average demand, peak demand, estimated shares, peak hour
+const PEAK_EPOCH_MS = Date.parse(DATA.peak_epoch || "2015-01-01T00:00:00Z");
+const peakTime = n => n == null ? null : new Date(PEAK_EPOCH_MS + n * 3600e3);
+function qd(r, q) {
+  const i = QI[q], s = r.s;
+  if (i == null) return { avg: null, est: null, peak: null, pest: null, ph: null };
+  return { avg: s.avg[i] ?? null, est: s.est[i] ?? null, peak: (s.peak || [])[i] ?? null, pest: (s.pest || [])[i] ?? null, ph: peakTime((s.ph || [])[i]) };
 }
-function yv(r, y) {
+// One April-March year: mean of the four quarterly averages; peak = highest quarterly peak
+function yd(r, y) {
   const Y = YEARS.find(Z => Z.y === y);
-  if (!Y) return { v: null, est: null };
-  const parts = Y.quarters.map(q => qv(r, q));
-  if (parts.some(p => p.v == null)) return { v: null, est: null };
-  const v = parts.reduce((a, p) => a + p.v, 0) / 4;
-  const est = parts.reduce((a, p) => a + (p.est ?? 0) * p.v, 0) / (v * 4);
-  return { v, est };
+  const none = { avg: null, est: null, peak: null, pest: null, ph: null };
+  if (!Y) return none;
+  const parts = Y.quarters.map(q => qd(r, q));
+  if (parts.some(p => p.avg == null)) return none;
+  const avg = parts.reduce((a, p) => a + p.avg, 0) / 4;
+  const est = parts.reduce((a, p) => a + (p.est ?? 0) * p.avg, 0) / (avg * 4);
+  const top = parts.reduce((a, p) => (p.peak ?? -1) > (a.peak ?? -1) ? p : a);
+  return { avg, est, peak: top.peak, pest: top.pest, ph: top.ph };
 }
+// The value for the current measure, plus its data-quality status
+const whenTxt = d => d ? d.toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", timeZone: "UTC" }) + " UTC" : "";
+function measured(d, label) {
+  if (state.measure === "peak") {
+    const peakSt = d.pest != null && d.pest > TH.estimated_caution
+      ? { s: d.pest > TH.estimated_unreliable ? 2 : 1, why: `${pctTxt(d.pest)} of the ${label} peak hour (${whenTxt(d.ph)}) estimated by PUDL` }
+      : { s: 0 };
+    return { v: d.peak, st: worse(estStatus(d.est, label), peakSt), ph: d.ph };
+  }
+  return { v: d.avg, st: estStatus(d.est, label) };
+}
+const qv = (r, q) => qd(r, q);   // raw quarter data (used for baseline-option counts)
 
 // ---------- Data-quality status (objective: share of demand PUDL estimated) ----------
 const pctTxt = x => `${Math.round(x * 100)}%`;
@@ -369,22 +393,21 @@ function periods(gran, metric) {
   const B = baselineYear();
   const growth = (v, b) => (v == null || b == null) ? null : metric === "growth_pct" ? (v - b) / b * 100 : v - b;
   if (gran === "quarterly") {
-    if (metric === "avg") return QUARTERS.map(q => ({ label: q, cell: r => { const x = qv(r, q); return { v: x.v, st: estStatus(x.est, q) }; } }));
+    if (metric === "avg") return QUARTERS.map(q => ({ label: q, cell: r => measured(qd(r, q), q) }));
     return QUARTERS.filter(q => q > `${B + 1}Q1`).map(q => {
       const bq = baselineQuarter(q, B);
       return { label: q, title: `${q} vs ${bq}`, cell: r => {
-        const a = qv(r, q), b = qv(r, bq);
-        return { v: growth(a.v, b.v), st: worse(estStatus(a.est, q), estStatus(b.est, `${bq} (baseline)`)) };
+        const a = measured(qd(r, q), q), b = measured(qd(r, bq), `${bq} (baseline)`);
+        return { v: growth(a.v, b.v), st: worse(a.st, b.st), ph: a.ph };
       } };
     });
   }
-  if (metric === "avg") return YEARS.map(Y => ({ label: Y.label, cell: r => { const x = yv(r, Y.y); return { v: x.v, st: estStatus(x.est, Y.label) }; } }));
+  if (metric === "avg") return YEARS.map(Y => ({ label: Y.label, cell: r => measured(yd(r, Y.y), Y.label) }));
   return YEARS.filter(Y => Y.y > B).map(Y => ({ label: Y.label, title: `${Y.label} vs ${yearLabel(B)}`, cell: r => {
-    const a = yv(r, Y.y), b = yv(r, B);
-    return { v: growth(a.v, b.v), st: worse(estStatus(a.est, Y.label), estStatus(b.est, `${yearLabel(B)} (baseline)`)) };
+    const a = measured(yd(r, Y.y), Y.label), b = measured(yd(r, B), `${yearLabel(B)} (baseline)`);
+    return { v: growth(a.v, b.v), st: worse(a.st, b.st), ph: a.ph };
   } }));
 }
-const hasBaseline = r => yv(r, baselineYear()).v != null;
 
 // ---------- Formatting ----------
 const nf = (d) => new Intl.NumberFormat("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -418,14 +441,14 @@ function flagNode(st) {
 
 // ---------- State (mirrored in the URL hash) ----------
 const state = {
-  view: "trends", level: "most_aggregated", mapMetric: "load", gran: "quarterly", chartMetric: "growth_pct",
+  view: "trends", level: "most_aggregated", mapMetric: "load", gran: "quarterly", chartMetric: "growth_pct", measure: "avg",
   baseline: BL.fixed_year, excludeFlagged: true, selected: {},
 };
 const colorSlots = {};
 
 function readHash() {
   const p = new URLSearchParams(location.hash.slice(1));
-  for (const k of ["view", "level", "mapMetric", "gran", "chartMetric"]) if (p.get(k)) state[k] = p.get(k);
+  for (const k of ["view", "level", "mapMetric", "gran", "chartMetric", "measure"]) if (p.get(k)) state[k] = p.get(k);
   if (p.get("baseline") && baselineChoices.includes(+p.get("baseline"))) state.baseline = +p.get("baseline");
   if (p.get("excl") != null) state.excludeFlagged = p.get("excl") !== "0";
   if (!LEVELS.some(l => l.key === state.level)) state.level = "most_aggregated";
@@ -433,7 +456,7 @@ function readHash() {
 }
 function writeHash() {
   const p = new URLSearchParams();
-  for (const k of ["view", "level", "mapMetric", "gran", "chartMetric", "baseline"]) p.set(k, state[k]);
+  for (const k of ["view", "level", "mapMetric", "gran", "chartMetric", "measure", "baseline"]) p.set(k, state[k]);
   p.set("excl", state.excludeFlagged ? "1" : "0");
   p.set("sel", (state.selected[state.level] || []).join(","));
   history.replaceState(null, "", "#" + p.toString());
@@ -539,6 +562,9 @@ function mapStatus(r) {
     const n = r[`complete_months_${w}`] ?? 0;
     if (n < 12) out.push({ s: 2, why: `Only ${n} of 12 months of data in the ${label} 12 months${r.retired ? ` (BA retired ${monthTxt(r.retired.slice(0, 7))})` : ""}` });
     out.push(estStatus(r[`estimated_share_${w}`], `${label}-window`));
+    const pe = r[`peak_estimated_share_${w}`];
+    if (state.mapMetric === "peak" && pe != null && pe > TH.estimated_caution)
+      out.push({ s: pe > TH.estimated_unreliable ? 2 : 1, why: `${pctTxt(pe)} of the ${label}-window peak hour estimated by PUDL` });
   }
   return worse(...out);
 }
@@ -577,6 +603,7 @@ function tooltipNode(r, st) {
   const t = el("table");
   const add = (label, value) => { const tr = el("tr"); tr.append(el("td", {}, label), el("td", { class: "v" }, value)); t.append(tr); };
   add("Peak demand", `${fmt.gw(r.peak_demand_gw_recent)} GW`);
+  if (r.peak_hour_utc_recent) add("  peak hour", `${r.peak_hour_utc_recent} UTC`);
   add("  change", `${fmt.dgw(r.peak_demand_growth_gw)} GW (${fmt.pct(r.peak_demand_growth_pct)})`);
   add("Total load", `${fmt.twh(r.total_load_twh_recent)} TWh`);
   add("  change", `${fmt.dtwh(r.total_load_growth_twh)} TWh (${fmt.pct(r.total_load_growth_pct)})`);
@@ -706,15 +733,20 @@ function renderTrends() {
   tiles.push({ label: "Areas summarized", value: String(use.length), sub: flaggedN ? `${flaggedN} flagged ${state.excludeFlagged ? "and left out" : "and included"}` : "none flagged" });
   renderTiles(tiles);
 
+  const isPeak = state.measure === "peak";
+  const noun = isPeak ? "peak hourly demand" : "average demand";
   const titles = {
-    avg: `Average hourly demand by ${periodWord} (GW)`,
-    growth_gw: `Change in average demand vs ${yearLabel(B)}, by ${periodWord} (GW)`,
-    growth_pct: `Change in average demand vs ${yearLabel(B)}, by ${periodWord} (%)`,
+    avg: isPeak ? `Peak hourly demand by ${periodWord} (GW)` : `Average hourly demand by ${periodWord} (GW)`,
+    growth_gw: `Change in ${noun} vs ${yearLabel(B)}, by ${periodWord} (GW)`,
+    growth_pct: `Change in ${noun} vs ${yearLabel(B)}, by ${periodWord} (%)`,
   };
   document.getElementById("chart-title").textContent = titles[state.chartMetric];
-  document.getElementById("chart-note").textContent = (isGrowth
+  const what = isPeak
+    ? `Peak = the single highest hour of demand in each ${periodWord}; it moves with weather, so the yearly view is steadier. `
+    : `Mean of hourly demand over each ${periodWord}. `;
+  document.getElementById("chart-note").textContent = what + (isGrowth
     ? `Each ${periodWord} is compared with the same ${state.gran === "quarterly" ? "quarter of the " : ""}baseline year, April ${B} – March ${B + 1}.`
-    : `Mean of hourly demand over each ${periodWord}. Years run April – March.`)
+    : "Years run April – March.")
     + (longBaselineAllowed() || !isGrowth ? "" : " Balancing authorities and subregions use a fixed recent baseline because their boundaries change over time; choose EIA regions for longer baselines.")
     + " Hollow points are flagged values (hover for the reason); a dashed line means the latest value is flagged.";
 
@@ -752,7 +784,7 @@ function renderTrends() {
       return {
         type: "scatter", mode: "lines+markers", name: r.name,
         x: ps.map(p => p.label), y: pts.map(p => p.v),
-        customdata: pts.map(p => p.st.s ? `<br>${FLAG[p.st.s].icon} ${FLAG[p.st.s].label}: ${p.st.why}` : ""),
+        customdata: pts.map(p => (p.ph ? `  (peak ${whenTxt(p.ph)})` : "") + (p.st.s ? `<br>${FLAG[p.st.s].icon} ${FLAG[p.st.s].label}: ${p.st.why}` : "")),
         line: { color: col, width: 2, dash: anyFlag ? "dash" : "solid" },
         marker: {
           color: pts.map(p => p.st.s ? surface : col), size: 8,
@@ -800,7 +832,10 @@ function renderTrends() {
       render: (td, r) => {
         const c = p.cell(r);
         td.textContent = f(c.v);
-        if (c.st.s && c.v != null) { td.classList.add("flagged", "f" + c.st.s); td.title = `${FLAG[c.st.s].label}: ${c.st.why}`; }
+        const tips = [];
+        if (c.ph && c.v != null) tips.push(`Peak hour: ${whenTxt(c.ph)}`);
+        if (c.st.s && c.v != null) { td.classList.add("flagged", "f" + c.st.s); tips.push(`${FLAG[c.st.s].label}: ${c.st.why}`); }
+        if (tips.length) td.title = tips.join("\n");
       },
     })),
   ], rows, { sortKey: latest ? "p:" + latest.label : "name", sortDir: "desc" });

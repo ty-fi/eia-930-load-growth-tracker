@@ -5,7 +5,7 @@ Embeds the pipeline outputs into site/template.html, producing one
 self-contained page that GitHub Pages serves from docs/:
 
 - inputs/growth_metrics.csv    one row per geography per level (rolling 12-month metrics)
-- inputs/quarterly_metrics.csv quarterly average demand and estimated share
+- inputs/quarterly_metrics.csv quarterly average and peak demand, with estimated shares
 - inputs/boundaries.json       simplified BA and region outlines
 - inputs/metadata.json         data dates, thresholds and baseline rules
 
@@ -29,6 +29,7 @@ METADATA_JSON = INPUTS / "metadata.json"
 TEMPLATE = Path("site/template.html")
 OUTPUT = Path("docs/index.html")
 PLACEHOLDER = "/*__DASHBOARD_DATA__*/null"
+PEAK_EPOCH = "2015-01-01T00:00:00Z"
 
 
 def _clean(value, digits=4):
@@ -51,19 +52,26 @@ def build_site() -> Path:
     q = pd.read_csv(QUARTERLY_CSV, dtype={"entity_id": str})
     quarters = sorted(q.quarter.unique())
     idx = {k: i for i, k in enumerate(quarters)}
+    # Peak hours as whole hours since PEAK_EPOCH (compact; decoded on the page)
+    epoch = pd.Timestamp(PEAK_EPOCH).tz_localize(None)   # peak_hour_utc values are naive UTC
+    q["peak_hour_n"] = ((pd.to_datetime(q.peak_hour_utc) - epoch) / pd.Timedelta(hours=1)).round().astype("Int64")
     series = {}
     for (etype, eid), g in q.groupby(["entity_type", "entity_id"]):
-        avg = [None] * len(quarters)
-        est = [None] * len(quarters)
+        cols = {k: [None] * len(quarters) for k in ("avg", "est", "peak", "pest", "ph")}
         for r in g.itertuples():
-            avg[idx[r.quarter]] = _clean(r.avg_demand_gw, 3)
-            est[idx[r.quarter]] = _clean(r.estimated_share, 3)
-        series[f"{etype}:{eid}"] = {"avg": avg, "est": est}
+            i = idx[r.quarter]
+            cols["avg"][i] = _clean(r.avg_demand_gw, 3)
+            cols["est"][i] = _clean(r.estimated_share, 3)
+            cols["peak"][i] = _clean(r.peak_demand_gw, 3)
+            cols["pest"][i] = _clean(r.peak_estimated_share, 3)
+            cols["ph"][i] = None if pd.isna(r.peak_hour_n) else int(r.peak_hour_n)
+        series[f"{etype}:{eid}"] = cols
 
     outlines = json.loads(BOUNDARIES_JSON.read_text()) if BOUNDARIES_JSON.exists() else None
     meta = json.loads(METADATA_JSON.read_text()) if METADATA_JSON.exists() else {}
     payload = json.dumps(
-        {"meta": meta, "rows": rows, "quarters": quarters, "series": series, "outlines": outlines},
+        {"meta": meta, "rows": rows, "quarters": quarters, "series": series, "outlines": outlines,
+         "peak_epoch": PEAK_EPOCH},
         separators=(",", ":"),
     )
     payload = payload.replace("</", "<\\/")   # keep the JSON from closing the <script> element
