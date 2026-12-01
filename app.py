@@ -10,6 +10,7 @@ Usage:
 """
 
 import math
+import re
 import pandas as pd
 import streamlit as st
 import folium
@@ -135,30 +136,43 @@ def build_map(
     return m
 
 
-# Quarter ordering for chart x-axis
-QUARTER_ORDER = [
-    "2022Q2", "2022Q3", "2022Q4",
-    "2023Q1", "2023Q2", "2023Q3", "2023Q4",
-    "2024Q1", "2024Q2", "2024Q3", "2024Q4",
-    "2025Q1", "2025Q2", "2025Q3", "2025Q4",
-    "2026Q1",
-]
+def _derive_periods(columns) -> tuple[list[str], list[tuple[str, str]], dict[str, list[str]]]:
+    """
+    Read the available quarters from the metrics CSV's column names, so new
+    quarters appear automatically after process_data.py is rerun.
 
-# Comparison quarters (skip baseline quarters for growth view)
-COMPARISON_PAIRS = [
-    ("2023Q2", "2022Q2"), ("2023Q3", "2022Q3"), ("2023Q4", "2022Q4"), ("2024Q1", "2023Q1"),
-    ("2024Q2", "2022Q2"), ("2024Q3", "2022Q3"), ("2024Q4", "2022Q4"), ("2025Q1", "2023Q1"),
-    ("2025Q2", "2022Q2"), ("2025Q3", "2022Q3"), ("2025Q4", "2022Q4"), ("2026Q1", "2023Q1"),
-]
+    Returns (quarter order, (recent, baseline) comparison pairs, yearly periods).
+    Years run Q2 through the following Q1; only years with all four quarters
+    are included.
+    """
+    quarters = sorted({m.group(1) for c in columns if (m := re.fullmatch(r"avg_demand_(\d{4}Q\d)_gw", c))})
+    pairs = sorted(
+        (m.group(1), m.group(2))
+        for c in columns
+        if (m := re.fullmatch(r"load_growth_(\d{4}Q\d)_vs_(\d{4}Q\d)_gw", c))
+    )
+    years = {}
+    for q in quarters:
+        if q.endswith("Q2"):
+            y = int(q[:4])
+            year_quarters = [f"{y}Q2", f"{y}Q3", f"{y}Q4", f"{y + 1}Q1"]
+            if all(yq in quarters for yq in year_quarters):
+                years[f"{y}-{str(y + 1)[-2:]}"] = year_quarters
+    return quarters, pairs, years
 
-# Yearly aggregation: Q2-Q1 anchored years
-YEARLY_PERIODS = {
-    "2022-23": ["2022Q2", "2022Q3", "2022Q4", "2023Q1"],
-    "2023-24": ["2023Q2", "2023Q3", "2023Q4", "2024Q1"],
-    "2024-25": ["2024Q2", "2024Q3", "2024Q4", "2025Q1"],
-    "2025-26": ["2025Q2", "2025Q3", "2025Q4", "2026Q1"],
-}
-YEAR_ORDER = ["2022-23", "2023-24", "2024-25", "2025-26"]
+
+QUARTER_ORDER, COMPARISON_PAIRS, YEARLY_PERIODS = _derive_periods(
+    pd.read_csv(METRICS_CSV, nrows=0).columns
+)
+YEAR_ORDER = list(YEARLY_PERIODS)
+BASELINE_YEAR = YEAR_ORDER[0]  # "2022-23"
+LATEST_YEAR = YEAR_ORDER[-1]
+LATEST_RECENT_Q, LATEST_BASELINE_Q = COMPARISON_PAIRS[-1]
+FIRST_RECENT_Q, FIRST_BASELINE_Q = COMPARISON_PAIRS[0]
+
+
+def _latest_growth_col(suffix: str) -> str:
+    return f"load_growth_{LATEST_RECENT_Q}_vs_{LATEST_BASELINE_Q}_{suffix}"
 
 
 def _get_recent_growth_col(granularity: str, chart_metric: str) -> str | None:
@@ -167,9 +181,9 @@ def _get_recent_growth_col(granularity: str, chart_metric: str) -> str | None:
         return None  # no growth column for this metric
     if granularity == "Quarterly":
         suffix = "gw" if chart_metric == "Growth vs Baseline (GW)" else "pct"
-        return f"load_growth_2026Q1_vs_2023Q1_{suffix}"
+        return _latest_growth_col(suffix)
     else:
-        return "avg_demand_2025-26_gw"  # used for computing yearly growth
+        return f"avg_demand_{LATEST_YEAR}_gw"  # used for computing yearly growth
 
 
 def compute_yearly_averages(df: pd.DataFrame) -> pd.DataFrame:
@@ -213,7 +227,7 @@ def build_yearly_chart(
             markers=True,
         )
     elif metric_type == "Growth vs Baseline (GW)":
-        baseline_col = "avg_demand_2022-23_gw"
+        baseline_col = f"avg_demand_{BASELINE_YEAR}_gw"
         id_cols = ["entity_id", "display_name_full"]
         growth_cols = [f"avg_demand_{y}_gw" for y in YEAR_ORDER]
         melted = chart_df[id_cols + growth_cols].melt(
@@ -236,7 +250,7 @@ def build_yearly_chart(
             markers=True,
         )
     else:
-        baseline_col = "avg_demand_2022-23_gw"
+        baseline_col = f"avg_demand_{BASELINE_YEAR}_gw"
         id_cols = ["entity_id", "display_name_full"]
         growth_cols = [f"avg_demand_{y}_gw" for y in YEAR_ORDER]
         melted = chart_df[id_cols + growth_cols].melt(
@@ -420,25 +434,25 @@ def render_map_view(level_df: pd.DataFrame, level: str):
         st.markdown("**Top 10 Growing**")
         st.dataframe(
             display_df.nlargest(10, "Growth (%)").reset_index(drop=True),
-            use_container_width=True,
+            width="stretch",
         )
 
     with col_b:
         st.markdown("**Top 10 Declining**")
         st.dataframe(
             display_df.nsmallest(10, "Growth (%)").reset_index(drop=True),
-            use_container_width=True,
+            width="stretch",
         )
 
     with st.expander("Full Data Table"):
         st.dataframe(
             display_df.sort_values("Growth (%)", ascending=False).reset_index(drop=True),
-            use_container_width=True,
+            width="stretch",
         )
 
 
 def _get_display_name(row):
-    """Subregions get BA prefix (e.g. 'PJM - SCE'), others use plain name."""
+    """Subregions get BA prefix (e.g. 'CISO - Southern California Edison'), others use plain name."""
     if row["entity_type"] == "subregion":
         ba = row.get("ba_code", "")
         if pd.notna(ba) and ba:
@@ -460,13 +474,13 @@ def render_chart_view(level_df: pd.DataFrame, level: str):
     # Get entities with valid data
     if granularity == "Quarterly":
         if chart_metric == "Average Demand (GW)":
-            valid = level_df.dropna(subset=["avg_demand_2022Q2_gw"])
+            valid = level_df.dropna(subset=[f"avg_demand_{FIRST_BASELINE_Q}_gw"])
         elif chart_metric == "Growth vs Baseline (GW)":
-            valid = level_df.dropna(subset=["load_growth_2023Q2_vs_2022Q2_gw"])
+            valid = level_df.dropna(subset=[f"load_growth_{FIRST_RECENT_Q}_vs_{FIRST_BASELINE_Q}_gw"])
         else:
-            valid = level_df.dropna(subset=["load_growth_2023Q2_vs_2022Q2_pct"])
+            valid = level_df.dropna(subset=[f"load_growth_{FIRST_RECENT_Q}_vs_{FIRST_BASELINE_Q}_pct"])
     else:
-        valid = level_df.dropna(subset=["avg_demand_2022Q2_gw"])
+        valid = level_df.dropna(subset=[f"avg_demand_{FIRST_BASELINE_Q}_gw"])
 
     all_names = valid["display_name_full"].tolist()
     name_to_id = dict(zip(valid["display_name_full"], valid["entity_id"]))
@@ -512,6 +526,10 @@ def render_chart_view(level_df: pd.DataFrame, level: str):
 
     # Summary stats
     sel_df = valid[valid["entity_id"].isin(selected_ids)]
+    if sel_df.empty:
+        st.info("Select one or more geographies in the sidebar to chart them.")
+        _render_full_table(level_df, granularity, chart_metric)
+        return
     if granularity == "Quarterly":
         _render_quarterly_summary(sel_df, chart_metric)
         fig = build_line_chart(level_df, chart_metric, list(selected_ids))
@@ -527,7 +545,7 @@ def render_chart_view(level_df: pd.DataFrame, level: str):
         unsafe_allow_html=True,
     )
 
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(fig, width="stretch")
 
     # Full sortable table
     _render_full_table(level_df, granularity, chart_metric)
@@ -537,36 +555,36 @@ def _render_quarterly_summary(sel_df: pd.DataFrame, chart_metric: str):
     """Summary metrics for quarterly chart view."""
     if chart_metric == "Average Demand (GW)":
         st.subheader("Quarterly Average Demand")
-        latest_q = "avg_demand_2026Q1_gw"
+        latest_q = f"avg_demand_{LATEST_RECENT_Q}_gw"
         if latest_q in sel_df.columns:
             col1, col2 = st.columns(2)
             col1.metric("Entities", len(sel_df))
             col2.metric(
-                "Avg Demand (2026Q1)",
+                f"Avg Demand ({LATEST_RECENT_Q})",
                 f"{sel_df[latest_q].mean():.1f} GW",
             )
     elif chart_metric == "Growth vs Baseline (GW)":
         st.subheader("Growth vs Baseline (Absolute)")
-        latest_growth = "load_growth_2026Q1_vs_2023Q1_gw"
+        latest_growth = _latest_growth_col("gw")
         if latest_growth in sel_df.columns:
             valid_growth = sel_df.dropna(subset=[latest_growth])
             col1, col2, col3 = st.columns(3)
             col1.metric("Entities", len(valid_growth))
             col2.metric(
-                "Avg Growth (2026Q1 vs 2023Q1)",
+                f"Avg Growth ({LATEST_RECENT_Q} vs {LATEST_BASELINE_Q})",
                 f"{valid_growth[latest_growth].mean():+.2f} GW",
             )
             growing = (valid_growth[latest_growth] > 0).sum()
             col3.metric("Growing / Declining", f"{growing} / {len(valid_growth) - growing}")
     else:
         st.subheader("Growth vs Baseline (%)")
-        latest_growth = "load_growth_2026Q1_vs_2023Q1_pct"
+        latest_growth = _latest_growth_col("pct")
         if latest_growth in sel_df.columns:
             valid_growth = sel_df.dropna(subset=[latest_growth])
             col1, col2, col3 = st.columns(3)
             col1.metric("Entities", len(valid_growth))
             col2.metric(
-                "Avg Growth (2026Q1 vs 2023Q1)",
+                f"Avg Growth ({LATEST_RECENT_Q} vs {LATEST_BASELINE_Q})",
                 f"{valid_growth[latest_growth].mean():+.1f}%",
             )
             growing = (valid_growth[latest_growth] > 0).sum()
@@ -579,38 +597,38 @@ def _render_yearly_summary(sel_df: pd.DataFrame, chart_metric: str):
 
     if chart_metric == "Average Demand (GW)":
         st.subheader("Yearly Average Demand")
-        latest_y = "avg_demand_2025-26_gw"
+        latest_y = f"avg_demand_{LATEST_YEAR}_gw"
         if latest_y in yearly_df.columns:
             col1, col2 = st.columns(2)
             col1.metric("Entities", len(yearly_df))
             col2.metric(
-                "Avg Demand (2025-26)",
+                f"Avg Demand ({LATEST_YEAR})",
                 f"{yearly_df[latest_y].mean():.1f} GW",
             )
     elif chart_metric == "Growth vs Baseline (GW)":
         st.subheader("Growth vs Baseline (Absolute)")
-        baseline = yearly_df["avg_demand_2022-23_gw"]
-        latest = yearly_df["avg_demand_2025-26_gw"]
+        baseline = yearly_df[f"avg_demand_{BASELINE_YEAR}_gw"]
+        latest = yearly_df[f"avg_demand_{LATEST_YEAR}_gw"]
         growth = latest - baseline
         valid_growth = growth.dropna()
         col1, col2, col3 = st.columns(3)
         col1.metric("Entities", len(valid_growth))
         col2.metric(
-            "Avg Growth (2025-26 vs 2022-23)",
+            f"Avg Growth ({LATEST_YEAR} vs {BASELINE_YEAR})",
             f"{valid_growth.mean():+.2f} GW",
         )
         growing = (valid_growth > 0).sum()
         col3.metric("Growing / Declining", f"{growing} / {len(valid_growth) - growing}")
     else:
         st.subheader("Growth vs Baseline (%)")
-        baseline = yearly_df["avg_demand_2022-23_gw"]
-        latest = yearly_df["avg_demand_2025-26_gw"]
+        baseline = yearly_df[f"avg_demand_{BASELINE_YEAR}_gw"]
+        latest = yearly_df[f"avg_demand_{LATEST_YEAR}_gw"]
         growth_pct = (latest - baseline) / baseline * 100
         valid_growth = growth_pct.dropna()
         col1, col2, col3 = st.columns(3)
         col1.metric("Entities", len(valid_growth))
         col2.metric(
-            "Avg Growth (2025-26 vs 2022-23)",
+            f"Avg Growth ({LATEST_YEAR} vs {BASELINE_YEAR})",
             f"{valid_growth.mean():+.1f}%",
         )
         growing = (valid_growth > 0).sum()
@@ -677,16 +695,16 @@ def _render_full_table(
             for c in data_cols:
                 table_df[c] = yearly_df[c]
         else:
-            baseline = yearly_df["avg_demand_2022-23_gw"]
+            baseline = yearly_df[f"avg_demand_{BASELINE_YEAR}_gw"]
             data_cols = []
             data_rename = {}
             for y in YEAR_ORDER:
-                if y == "2022-23":
+                if y == BASELINE_YEAR:
                     continue
                 avg_col = f"avg_demand_{y}_gw"
-                out_col = f"growth_{y}_vs_2022-23"
+                out_col = f"growth_{y}_vs_{BASELINE_YEAR}"
                 data_cols.append(out_col)
-                data_rename[out_col] = f"{y} vs 2022-23"
+                data_rename[out_col] = f"{y} vs {BASELINE_YEAR}"
                 if chart_metric == "Growth vs Baseline (GW)":
                     table_df[out_col] = yearly_df[avg_col] - baseline
                 else:
@@ -702,7 +720,7 @@ def _render_full_table(
         last_col = display_rename.get(data_cols[-1], data_cols[-1])
         display_df = display_df.sort_values(last_col, ascending=False, na_position="last").reset_index(drop=True)
 
-    st.dataframe(display_df, use_container_width=True, height=600, hide_index=True)
+    st.dataframe(display_df, width="stretch", height=600, hide_index=True)
 
 
 if __name__ == "__main__":

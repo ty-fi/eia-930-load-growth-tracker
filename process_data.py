@@ -8,11 +8,16 @@ writes a unified CSV with two aggregation levels:
   - least_aggregated: subregions + BAs without subregion data (most granular)
 
 Usage:
-    python process_data.py
+    python process_data.py                    # fetch PUDL stable data if newer, then process
+    python process_data.py --release nightly  # use PUDL nightly build
+    python process_data.py --skip-download    # use parquet files already in inputs/
 """
 
+import argparse
 import pandas as pd
 from pathlib import Path
+
+from fetch_data import RELEASES, fetch_pudl
 
 INPUT_SUBREGION = Path("inputs/out_eia930__hourly_subregion_demand.parquet")
 INPUT_OPERATIONS = Path("inputs/out_eia930__hourly_operations.parquet")
@@ -25,26 +30,21 @@ OUTPUT_CSV = Path("inputs/growth_metrics.csv")
 
 MIN_HOURS_FOR_COMPLETE_MONTH = 672  # 28 days * 24 hours
 
-# Quarter assignment: month -> quarter label
-# Year anchored on Q2: "year" runs Q2 through Q1
-QUARTER_MONTH_MAP = {
-    1: "Q1", 2: "Q2", 3: "Q3", 4: "Q4",
-    5: "Q2", 6: "Q2", 7: "Q3", 8: "Q3",
-    9: "Q4", 10: "Q4", 11: "Q1", 12: "Q1",
-}
+# Calendar quarters (Q1 = Jan-Mar, ..., Q4 = Oct-Dec), labeled e.g. "2024Q3".
+# Years are anchored on Q2: a "year" runs Q2 through the following Q1.
+# The baseline year is 2022Q2-2023Q1 (April 2022 - March 2023). Every later
+# complete quarter is compared against the baseline quarter of the same season.
+BASELINE_QUARTERS = {"Q2": "2022Q2", "Q3": "2022Q3", "Q4": "2022Q4", "Q1": "2023Q1"}
+FIRST_COMPARISON_QUARTER = pd.Period("2023Q2", freq="Q")
 
-# Comparison quarters: (recent, baseline)
-# Each recent quarter matched against same-season baseline
-COMPARISON_QUARTERS = [
-    ("2023Q2", "2022Q2"), ("2023Q3", "2022Q3"), ("2023Q4", "2022Q4"), ("2024Q1", "2023Q1"),
-    ("2024Q2", "2022Q2"), ("2024Q3", "2022Q3"), ("2024Q4", "2022Q4"), ("2025Q1", "2023Q1"),
-    ("2025Q2", "2022Q2"), ("2025Q3", "2022Q3"), ("2025Q4", "2022Q4"), ("2026Q1", "2023Q1"),
-]
 
-# All quarters that appear in baseline or comparison
-ALL_QUARTERS = sorted(set(
-    [b for _, b in COMPARISON_QUARTERS] + [r for r, _ in COMPARISON_QUARTERS]
-))
+def comparison_quarters(complete_quarters: list[str]) -> list[tuple[str, str]]:
+    """(recent, baseline) pairs for every complete quarter after the baseline year."""
+    pairs = []
+    for q in sorted(complete_quarters):
+        if pd.Period(q, freq="Q") >= FIRST_COMPARISON_QUARTER:
+            pairs.append((q, BASELINE_QUARTERS[q[-2:]]))
+    return pairs
 
 
 def load_subregion_demand() -> pd.DataFrame:
@@ -108,38 +108,40 @@ def filter_complete_months(df: pd.DataFrame, group_cols: list[str]) -> pd.DataFr
 
 
 def assign_quarters(df: pd.DataFrame) -> pd.DataFrame:
-    """Add year_label and quarter columns based on month."""
+    """Add a calendar quarter_label column (e.g. '2024Q3') and a month key."""
     df = df.copy()
-    df["quarter"] = df["datetime_utc"].dt.month.map(QUARTER_MONTH_MAP)
-    # Year label: Q2-Q1 anchored. Months 1-4 belong to the year of the preceding Q2.
-    df["year_label"] = df["datetime_utc"].dt.year
-    # Q1 (Jan-Mar): year_label = current year (belongs to year starting prior Q2)
-    # Q2 (Apr-Jun): year_label = current year
-    # Q3 (Jul-Sep): year_label = current year
-    # Q4 (Oct-Dec): year_label = current year
-    # The "anchor year" for a quarter is the year of its Q2.
-    # So 2022Q2=2022, 2022Q3=2022, 2022Q4=2022, 2023Q1=2023 (starts 2022's Q2-year)
-    # This is naturally the month's year for Q2-Q4, and the month's year for Q1 too.
-    df["quarter_label"] = df["year_label"].astype(str) + df["quarter"]
+    df["quarter_label"] = df["datetime_utc"].dt.to_period("Q").astype(str)
+    df["month_key"] = df["datetime_utc"].dt.to_period("M")
     return df
 
 
+def complete_quarters(df: pd.DataFrame) -> list[str]:
+    """Quarters for which all three months are present in the (filtered) data."""
+    df = assign_quarters(df[["datetime_utc"]])
+    months = df.groupby("quarter_label")["month_key"].nunique()
+    return sorted(months[months == 3].index.tolist())
+
+
 def compute_quarterly_stats(df: pd.DataFrame) -> pd.DataFrame:
-    """Compute average hourly demand (GW) per entity per quarter."""
+    """
+    Average hourly demand (GW) per entity per quarter. An entity-quarter is
+    kept only if all three of its months survived the completeness filter.
+    """
     df = assign_quarters(df)
     stats = (
-        df.groupby(["entity_id", "quarter_label"])["demand_mwh"]
-        .mean()
+        df.groupby(["entity_id", "quarter_label"])
+        .agg(demand_mwh=("demand_mwh", "mean"), n_months=("month_key", "nunique"))
         .reset_index()
     )
+    stats = stats[stats["n_months"] == 3]
     stats["avg_demand_gw"] = stats["demand_mwh"] / 1000
-    stats = stats.drop(columns=["demand_mwh"])
-    return stats
+    return stats[["entity_id", "quarter_label", "avg_demand_gw"]]
 
 
 def compute_quarterly_growth(
     quarterly_stats: pd.DataFrame,
     growth_df: pd.DataFrame,
+    pairs: list[tuple[str, str]],
 ) -> pd.DataFrame:
     """
     Merge quarterly averages into growth_df and compute YoY change
@@ -159,7 +161,7 @@ def compute_quarterly_growth(
     result = growth_df.merge(pivoted, on="entity_id", how="left")
 
     # Compute growth for each comparison quarter
-    for recent_q, baseline_q in COMPARISON_QUARTERS:
+    for recent_q, baseline_q in pairs:
         recent_col = f"avg_demand_{recent_q}_gw"
         baseline_col = f"avg_demand_{baseline_q}_gw"
         abs_col = f"load_growth_{recent_q}_vs_{baseline_q}_gw"
@@ -180,15 +182,15 @@ def compute_quarterly_growth(
 
 
 def compute_windows(df: pd.DataFrame) -> tuple[pd.Timestamp, pd.Timestamp, pd.Timestamp]:
-    """Determine the rolling 12-month comparison windows."""
+    """Determine the rolling 12-month comparison windows (end is exclusive)."""
     latest = df["datetime_utc"].max()
-    recent_end = latest.normalize()
+    recent_end = latest + pd.Timedelta(hours=1)
     recent_start = recent_end - pd.DateOffset(years=1)
     prior_start = recent_start - pd.DateOffset(years=1)
 
     print(f"  Latest observation: {latest}")
     print(f"  Recent year window: {recent_start.date()} -> {recent_end.date()}")
-    print(f"  Prior year window:  {prior_start.date()} -> {recent_start.date()}")
+    print(f"  Prior year window:  {prior_start.date()} -> {recent_start.date()}  (end exclusive)")
 
     return recent_start, recent_end, prior_start
 
@@ -248,18 +250,17 @@ GROWTH_COLS = [
     "total_load_growth_pct",
 ]
 
-# Quarterly columns: avg demand per quarter + YoY growth vs baseline
-QUARTERLY_GROWTH_COLS = []
-for recent_q, baseline_q in COMPARISON_QUARTERS:
-    QUARTERLY_GROWTH_COLS.append(f"avg_demand_{recent_q}_gw")
-    QUARTERLY_GROWTH_COLS.append(f"load_growth_{recent_q}_vs_{baseline_q}_gw")
-    QUARTERLY_GROWTH_COLS.append(f"load_growth_{recent_q}_vs_{baseline_q}_pct")
-for q in ALL_QUARTERS:
-    col = f"avg_demand_{q}_gw"
-    if col not in QUARTERLY_GROWTH_COLS:
-        QUARTERLY_GROWTH_COLS.append(col)
 
-ALL_GROWTH_COLS = GROWTH_COLS + QUARTERLY_GROWTH_COLS
+def growth_columns(pairs: list[tuple[str, str]]) -> list[str]:
+    """Output metric columns: rolling 12-month metrics, then quarterly columns."""
+    cols = list(GROWTH_COLS)
+    for recent_q, baseline_q in pairs:
+        cols.append(f"avg_demand_{recent_q}_gw")
+        cols.append(f"load_growth_{recent_q}_vs_{baseline_q}_gw")
+        cols.append(f"load_growth_{recent_q}_vs_{baseline_q}_pct")
+    for q in sorted(BASELINE_QUARTERS.values()):
+        cols.append(f"avg_demand_{q}_gw")
+    return cols
 
 
 def build_most_aggregated(
@@ -268,6 +269,7 @@ def build_most_aggregated(
     ba_region_map: dict[str, str],
     region_centroids: pd.DataFrame,
     ba_centroids: pd.DataFrame,
+    cols: list[str],
 ) -> pd.DataFrame:
     """
     Most aggregated view: one dot per area, coarsest available.
@@ -292,7 +294,7 @@ def build_most_aggregated(
             "entity_type": "region",
             "latitude": centroid["latitude"].values[0] if len(centroid) > 0 else None,
             "longitude": centroid["longitude"].values[0] if len(centroid) > 0 else None,
-            **{col: r[col] for col in ALL_GROWTH_COLS},
+            **{col: r.get(col) for col in cols},
         })
 
     # Add unmapped BAs
@@ -309,7 +311,7 @@ def build_most_aggregated(
             "entity_type": "ba",
             "latitude": centroid["latitude"].values[0] if len(centroid) > 0 else None,
             "longitude": centroid["longitude"].values[0] if len(centroid) > 0 else None,
-            **{col: r[col] for col in ALL_GROWTH_COLS},
+            **{col: r.get(col) for col in cols},
         })
 
     return pd.DataFrame(rows)
@@ -318,9 +320,10 @@ def build_most_aggregated(
 def build_middle_aggregated(
     ba_growth: pd.DataFrame,
     ba_centroids: pd.DataFrame,
+    cols: list[str],
 ) -> pd.DataFrame:
     """
-    Middle aggregation: all BAs (70 dots), one per balancing authority.
+    Middle aggregation: one dot per balancing authority with data.
     """
     rows = []
     for _, r in ba_growth.iterrows():
@@ -334,7 +337,7 @@ def build_middle_aggregated(
             "ba_code": ba_id,
             "latitude": centroid["latitude"].values[0] if len(centroid) > 0 else None,
             "longitude": centroid["longitude"].values[0] if len(centroid) > 0 else None,
-            **{col: r[col] for col in ALL_GROWTH_COLS},
+            **{col: r.get(col) for col in cols},
         })
     return pd.DataFrame(rows)
 
@@ -342,24 +345,17 @@ def build_middle_aggregated(
 def build_least_aggregated(
     subregion_growth: pd.DataFrame,
     ba_growth: pd.DataFrame,
-    ba_region_map: dict[str, str],
     subregion_centroids: pd.DataFrame,
     ba_centroids: pd.DataFrame,
+    cols: list[str],
 ) -> pd.DataFrame:
     """
     Least aggregated view: most granular available per area.
-    - Show subregions (86 dots) for BAs that have subregion data
+    - Show subregions for BAs that have subregion data
     - Show BAs for BAs that don't have subregion data
     """
-    # BAs that have subregion data
-    bas_with_subregions = set(subregion_growth["entity_id"].str[0:4].unique())
-    # Actually, we need to find which BAs have subregions from the original data
-    # The subregion entity_ids are the subregion codes (PGAE, SCE, etc.)
-    # We need to find which BA codes have subregion data
-
-    # Get the BA codes that have subregion data from the centroids file
-    sub_centroids = pd.read_csv(INPUT_SUBREGION_CENTROIDS)
-    bas_with_sub_data = set(sub_centroids["ba_code"].unique())
+    # BAs listed in the subregion reference file are represented by their subregions
+    bas_with_sub_data = set(subregion_centroids["ba_code"].unique())
 
     rows = []
 
@@ -376,7 +372,7 @@ def build_least_aggregated(
             "ba_code": ba_code,
             "latitude": centroid["latitude"].values[0] if len(centroid) > 0 else None,
             "longitude": centroid["longitude"].values[0] if len(centroid) > 0 else None,
-            **{col: r[col] for col in ALL_GROWTH_COLS},
+            **{col: r.get(col) for col in cols},
         })
 
     # Add BAs that don't have subregion data
@@ -393,16 +389,25 @@ def build_least_aggregated(
             "ba_code": ba_id,
             "latitude": centroid["latitude"].values[0] if len(centroid) > 0 else None,
             "longitude": centroid["longitude"].values[0] if len(centroid) > 0 else None,
-            **{col: r[col] for col in ALL_GROWTH_COLS},
+            **{col: r.get(col) for col in cols},
         })
 
     return pd.DataFrame(rows)
 
 
 def main():
+    parser = argparse.ArgumentParser(description="Build inputs/growth_metrics.csv from PUDL EIA 930 data.")
+    parser.add_argument("--release", choices=RELEASES, default="stable", help="PUDL release to fetch")
+    parser.add_argument("--skip-download", action="store_true", help="use parquet files already in inputs/")
+    args = parser.parse_args()
+
     print("=" * 60)
     print("EIA 930 Load Growth Data Processing")
     print("=" * 60)
+
+    if not args.skip_download:
+        fetch_pudl(args.release)
+        print()
 
     # Load all three sources
     sub_df = load_subregion_demand()
@@ -442,10 +447,13 @@ def main():
     reg_qstats = compute_quarterly_stats(reg_df)
     print(f"  {len(reg_qstats)} entity-quarter combos, {reg_qstats['entity_id'].nunique()} entities")
 
-    print("\nComputing quarterly YoY growth...")
-    sub_growth = compute_quarterly_growth(sub_qstats, sub_growth)
-    ba_growth = compute_quarterly_growth(ba_qstats, ba_growth)
-    reg_growth = compute_quarterly_growth(reg_qstats, reg_growth)
+    print("\nComputing quarterly growth vs baseline...")
+    pairs = comparison_quarters(complete_quarters(ba_df))
+    print(f"  Comparison quarters: {pairs[0][0]} -> {pairs[-1][0]} ({len(pairs)} quarters)")
+    sub_growth = compute_quarterly_growth(sub_qstats, sub_growth, pairs)
+    ba_growth = compute_quarterly_growth(ba_qstats, ba_growth, pairs)
+    reg_growth = compute_quarterly_growth(reg_qstats, reg_growth, pairs)
+    cols = growth_columns(pairs)
 
     # Load reference data
     ba_region_map_df = pd.read_csv(INPUT_BA_REGION_MAP)
@@ -457,15 +465,15 @@ def main():
 
     # Build aggregated levels
     print("\nBuilding most_aggregated level...")
-    most = build_most_aggregated(reg_growth, ba_growth, ba_region_map, region_centroids, ba_centroids)
+    most = build_most_aggregated(reg_growth, ba_growth, ba_region_map, region_centroids, ba_centroids, cols)
     print(f"  {len(most)} dots ({len(most[most['entity_type']=='region'])} regions + {len(most[most['entity_type']=='ba'])} unmapped BAs)")
 
     print("\nBuilding middle_aggregated level...")
-    middle = build_middle_aggregated(ba_growth, ba_centroids)
+    middle = build_middle_aggregated(ba_growth, ba_centroids, cols)
     print(f"  {len(middle)} dots (all BAs)")
 
     print("\nBuilding least_aggregated level...")
-    least = build_least_aggregated(sub_growth, ba_growth, ba_region_map, sub_centroids, ba_centroids)
+    least = build_least_aggregated(sub_growth, ba_growth, sub_centroids, ba_centroids, cols)
     print(f"  {len(least)} dots ({len(least[least['entity_type']=='subregion'])} subregions + {len(least[least['entity_type']=='ba'])} BAs)")
 
     # Combine and save

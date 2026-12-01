@@ -8,3 +8,4 @@ _*.md
 CLAUDE.md
 PLAN.md
 inputs/*.parquet
+inputs/*.part
